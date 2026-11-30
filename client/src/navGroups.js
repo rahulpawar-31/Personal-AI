@@ -5,7 +5,7 @@
 export const GROUP_ORDER = ['Overview', 'Inbox & calendar', 'Work', 'Social'];
 
 export const GROUP_BY_ID = {
-  digest: 'Overview', chat: 'Overview',
+  digest: 'Overview', chat: 'Overview', fluency: 'Work',
   comms: 'Inbox & calendar', calendar: 'Inbox & calendar',
   tasks: 'Work', github: 'Work',
   linkedin: 'Social', slack: 'Social',
