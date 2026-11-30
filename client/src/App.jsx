@@ -3,6 +3,7 @@ import { apiFetch, getToken, setToken, clearSession } from './api.js';
 import { ToastContainer, toast } from './toast.jsx';
 import { endServerSession } from './endServerSession.js';
 import ChatPanel       from './components/ChatPanel.jsx';
+import FluencyPanel    from './components/FluencyPanel.jsx';
 import EmailPanel      from './components/EmailPanel.jsx';
 import CalendarPanel   from './components/CalendarPanel.jsx';
 import TaskPanel       from './components/TaskPanel.jsx';
@@ -35,6 +36,7 @@ const BASE_NAV = [
   { id: 'linkedin', label: 'LinkedIn',       dot: '#0A66C2' },
   { id: 'slack',    label: 'Slack',          dot: '#611f69' },
   { id: 'chat',     label: 'Chat',           dot: '#378ADD' },
+  { id: 'fluency',  label: 'AI Fluency',     dot: '#7F77DD' },
   { id: 'settings', label: 'Settings',       dot: null },
 ];
 const ADMIN_NAV = { id: 'admin', label: 'Admin', dot: 'var(--danger)' };
@@ -350,6 +352,7 @@ export default function App() {
           <div style={{ display: view === 'linkedin' ? 'block' : 'none' }}><LinkedInPanel health={health} /></div>
           <div style={{ display: view === 'slack'    ? 'block' : 'none' }}><SlackPanel health={health} onGoToSettings={() => handleViewChange('settings')} /></div>
           <div style={{ display: isChatView ? 'flex' : 'none', flex: 1, flexDirection: 'column', minHeight: 0 }}><ChatPanel onAction={handleChatAction} health={health} connected={connected} user={user} prompt={chatPrompt} onPromptUsed={() => setChatPrompt('')} /></div>
+          {view === 'fluency'  && <FluencyPanel />}
           {view === 'settings' && <SettingsPage user={user} onLogout={handleLogout} onUserChange={applyUser} health={health} />}
           {view === 'admin'    && <AdminPage user={user} />}
         </div>
