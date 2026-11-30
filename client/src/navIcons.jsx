@@ -2,6 +2,7 @@
 export const NAV_ICONS = {
   digest:   'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
   chat:     'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z',
+  fluency:  'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',
   comms:    'M3 6h18v12H3z M3 7l9 6 9-6',
   calendar: 'M4 5h16v15H4z M4 10h16 M8 3v4 M16 3v4',
   tasks:    'M5 12.5l4.5 4.5L19 7',
