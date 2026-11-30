@@ -17,7 +17,7 @@ export function assessFluency(input) {
   const type = typeof input?.type === 'string' ? input.type.trim().toLowerCase() : 'other';
   const goal = typeof input?.goal === 'string' ? input.goal.trim() : '';
   const constraints = Array.isArray(input?.constraints)
-    ? input.constraints.filter(x => typeof x === 'string').map(x => x.trim()).filter(Boolean).slice(0, 8)
+    ? input.constraints.filter(x => typeof x === 'string').map(x => x.trim()).filter(Boolean)
     : [];
   const hasSensitiveData = input?.hasSensitiveData === true;
   const isExternalWrite = input?.externalWrite === true;

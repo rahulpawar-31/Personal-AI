@@ -29,8 +29,13 @@ test('rejects missing or oversized task', () => {
   assert.throws(() => assessFluency({ task: '   ' }), RangeError);
   assert.throws(() => assessFluency({ task: 'a'.repeat(2001) }), RangeError);
 });
-test('limits constraints and excludes invalid values', () => {
-  const out = assessFluency({ task: 'Plan', constraints: Array(15).fill(' check ').concat([null]) });
-  assert.equal(out.dimensions.description.constraints.length, 8);
-  assert.equal(out.dimensions.description.constraints[0], 'check');
+test('trims constraints and excludes empty or non-string values', () => {
+  const out = assessFluency({ task: 'Plan', constraints: [' check ', null, '', '  ', 42, false, ' verify '] });
+  assert.deepEqual(out.dimensions.description.constraints, ['check', 'verify']);
+});
+test('preserves every constraint, including requirements after the eighth', () => {
+  const constraints = Array.from({ length: 8 }, (_, i) => `Requirement ${i + 1}`)
+    .concat(['Do not include customer names', 'Use verified progress only']);
+  const out = assessFluency({ task: 'Draft a project update', constraints });
+  assert.deepEqual(out.dimensions.description.constraints, constraints);
 });

@@ -68,7 +68,7 @@ export default function FluencyPanel() {
       {result && (
         <>
           <p style={{ marginBottom: 16 }}>Risk: <strong>{result.risk}</strong> · Execution: <strong>Not started</strong></p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))', gap: 14 }}>
             {Object.entries(result.dimensions).map(([key, item]) => (
               <article key={key} style={{ padding: 20, border: '1px solid var(--border)', borderRadius: 12, background: 'var(--surface)' }}>
                 <h2 style={{ fontSize: 17, marginBottom: 12 }}>{CARD_TITLES[key]}</h2>
