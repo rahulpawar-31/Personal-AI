@@ -1,3 +1,5 @@
+import { linkVerifiedIdentity, recentlyAuthenticated } from '../lib/identityLink.js';
+import { dbLinkVerifiedGoogleIdentity } from '../services/db.js';
 import { refreshSessions } from '../services/refreshSessions.js';
 import { Router } from 'express';
 import auth        from '../services/auth.js';
@@ -60,10 +62,11 @@ router.get('/api/health', requireAuth, async (req, res) => {
 // ─── Google OAuth ─────────────────────────────────────────────────────────────
 
 router.get('/api/auth/google/init', requireAuth, (req, res) => {
+  if (!recentlyAuthenticated(req.user.authTime)) return res.status(403).json({ error: 'Sign in again before changing your Google connection' });
   const fromSettings = req.query.from === 'settings';
   const origin = resolveRequestOrigin(req) ?? frontendURL();
   const callbackOrigin = publicOrigin() ?? origin;
-  const state  = oauthState.issue({ mode: 'connect', uid: req.user.userId, fromSettings, origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
+  const state  = oauthState.issue({ mode: 'connect', uid: req.user.userId, authTime: req.user.authTime, tv: req.account.tokenVersion ?? 0, previousGoogleId: req.account.googleId ?? null, fromSettings, origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
   res.json({ url: auth.getAuthUrl(callbackOrigin, state) });
 });
 
@@ -128,8 +131,8 @@ router.get('/api/auth/google/callback', async (req, res) => {
         }
         const existing = await userService.dbFindByEmail(email);
         if (existing) {
-          await userService.dbLinkGoogleId(existing.id, googleId);
-          user = existing;
+          // An editable or provisioned contact email is not proof of account ownership.
+          return res.redirect(`${redirectBase}/?auth_error=signup_disabled`);
         } else if (!userService.isSignupAllowed('', process.env.OWNER_USERNAME)) {
           // Same P0 gate as password signup (server/services/users.js
           // createUser) — no existing account matched this Google identity,
@@ -169,6 +172,12 @@ router.get('/api/auth/google/callback', async (req, res) => {
       console.error('[auth/google/callback] missing uid in OAuth state');
       return res.redirect(`${redirectBase}/?auth_error=google_failed`);
     }
+    const account = await userService.getUserById(userId);
+    if (!account || account.isActive === false || userService.tokenVersionOf(account) !== state.tv) throw new Error('Session ended');
+    client.setCredentials(tokens);
+    const { google: googleapis } = await import('googleapis');
+    const profile = await googleapis.oauth2({ version: 'v2', auth: client }).userinfo.get();
+    await linkVerifiedIdentity({ userId, profile: profile.data, authTime: state.authTime, expectedGoogleId: state.previousGoogleId }, { linkVerifiedGoogleIdentity: dbLinkVerifiedGoogleIdentity });
     await auth.saveTokens(tokens, userId);
     res.redirect(`${redirectBase}${googleReturnPath({ fromSettings: state.fromSettings })}`);
   } catch (err) {
@@ -260,7 +269,7 @@ router.post('/api/auth/refresh', authLimiter, async (req, res) => {
       userService.clearRefreshCookie(res);
       return res.status(401).json({ error: 'Session ended — please sign in again' });
     }
-    const user = { id: account.id, username: account.username, tokenVersion: userService.tokenVersionOf(account) };
+    const user = { id: account.id, username: account.username, tokenVersion: userService.tokenVersionOf(account), authTime: Math.floor((new Date(session.expiresAt).getTime() - 30 * 24 * 60 * 60 * 1000) / 1000) };
     await userService.setRefreshCookie(res, user, rotated);
     res.json({ token: userService.signToken(user) });
   } catch {

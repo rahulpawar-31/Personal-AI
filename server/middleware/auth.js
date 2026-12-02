@@ -14,7 +14,7 @@ export function createAuthGuards({ findUser = userService.getUserById, isAdmin =
     if (!account || account.isActive === false || account.is_active === false || !Number.isSafeInteger(payload.tv) || payload.tv !== userService.tokenVersionOf(account)) {
       res.status(401).json({ error: 'Session ended — please sign in again' }); return false;
     }
-    req.user = { userId: account.id, username: account.username };
+    req.user = { userId: account.id, username: account.username, authTime: payload.authTime };
     req.account = account;
     return true;
   }

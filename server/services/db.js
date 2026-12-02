@@ -309,3 +309,5 @@ export async function dbConsumeOAuthNonce(nonce, expiresAt) {
   usedOAuthNonces.set(nonce, expiresAt.getTime());
   return true;
 }
+
+export async function dbLinkVerifiedGoogleIdentity(...args) { return userStore.linkVerifiedGoogleIdentity(...args); }

@@ -309,7 +309,7 @@ run_routes \
   "email (approve-draft, empty)|POST|/api/email/approve-draft||400" \
   "email (archive)|POST|/api/email/archive|{\"id\":\"x\"}|authed" \
   "email (get one, no Google)|GET|/api/email/abc||403" \
-  "account (update email)|PUT|/api/users/me/email|{\"email\":\"smoke@example.com\"}|200" \
+  "account (update email)|PUT|/api/users/me/email|{\"email\":\"smoke@example.com\"}|409" \
   "admin (users) — non-admin refused|GET|/api/admin/users||403" \
   "admin (stats) — non-admin refused|GET|/api/admin/stats||403" \
   "admin (delete user) — non-admin refused|DELETE|/api/admin/users/999999||403" \

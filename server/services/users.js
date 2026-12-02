@@ -86,7 +86,7 @@ export function tokenVersionOf(row) {
 
 // Short-lived access token — sent in response body, held in memory by the frontend.
 export function signToken(user) {
-  return jwt.sign({ userId: user.id, username: user.username, type: 'access', tv: tokenVersionOf(user) }, getJwtSecret(), { expiresIn: '15m' });
+  return jwt.sign({ userId: user.id, username: user.username, type: 'access', tv: tokenVersionOf(user), authTime: user.authTime ?? Math.floor(Date.now() / 1000) }, getJwtSecret(), { expiresIn: '15m' });
 }
 
 // Long-lived refresh token — sent as httpOnly cookie only.

@@ -292,3 +292,18 @@ Logout/password changes revoke the account version; expired rows are pruned.
 Datastore failure returns 503 and never falls back to stateless refresh. Old JWT
 refresh cookies must sign in again after deployment. The JSON development adapter
 uses mode 0600; production uses Postgres. No raw refresh credential enters storage.
+
+## Verified Google identity linking (#446)
+
+Google sign-in recognizes an existing Google id; it never joins accounts solely
+because a contact email matches. Linking or changing Google identity starts from
+an authenticated connection within five minutes of password/Google sign-in.
+Refreshes preserve the original authentication time and cannot reset that window.
+The callback checks the current account/version and Google's verified email,
+then atomically compares the prior Google id while updating identity/email.
+Concurrent changes and identities already linked elsewhere fail closed.
+Existing Google-id users can still sign in. Password accounts previously relying
+on email-only matching must first sign in with their password, then connect
+Google. Unverified free-text email changes are disabled; Settings directs the
+user to verified Google connection. Existing contact emails are not retroactively
+trusted for authentication. No automatic merges or reassignment are performed.

@@ -22,13 +22,8 @@ async function disconnectRemovedUser(userId, heldTokens = null) {
   }
 }
 
-router.put('/api/users/me/email', requireAuth, async (req, res) => {
-  try {
-    await userService.updateEmail(req.user.userId, req.body.email);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+router.put('/api/users/me/email', requireAuth, (req, res) => {
+  res.status(409).json({ error: 'Sign in again, then reconnect Google in Settings to verify your email address.' });
 });
 
 router.put('/api/users/me/role', requireAuth, async (req, res) => {
