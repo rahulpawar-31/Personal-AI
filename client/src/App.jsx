@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { apiFetch, getToken, setToken, clearSession } from './api.js';
+import { apiFetch, fetchSession, clearSession } from './api.js';
 import { ToastContainer, toast } from './toast.jsx';
 import { endServerSession } from './endServerSession.js';
 import ChatPanel       from './components/ChatPanel.jsx';
@@ -116,7 +116,7 @@ export default function App() {
     // 30 days. The request reads the token before clearSession removes it, and
     // signing out never waits on the network.
     endServerSession(() => apiFetch('/api/auth/logout', { method: 'POST' }), {
-      hadToken: Boolean(getToken()),
+      hadToken: true, // clear the HttpOnly cookie even when memory has no token
       warn: () => toast('Signed out here, but your other sessions may still be active. Sign in and sign out again when you are online.', 'error', 9000),
     });
     clearSession();
@@ -231,7 +231,7 @@ export default function App() {
   // may not need to type again.
   async function restoreSession({ isRetry = false } = {}) {
     setSessionUnavailable(false);
-    const result = await checkSession(() => apiFetch('/api/users/me'));
+    const result = await checkSession(fetchSession);
     if (result.status === 'ok') {
       applyUser(result.user);
       if (localStorage.getItem('devos_onboarding') === 'true') setShowOnboarding(true);
@@ -250,35 +250,15 @@ export default function App() {
   }
 
   function handleSignInAgain() {
-    clearSession();
+    handleLogout();
     setSessionUnavailable(false);
   }
 
   useEffect(() => {
-    const token = getToken();
-    if (token) {
-      // Use apiFetch (not raw fetch) so an expired 15m access token gets a
-      // silent refresh attempt via the httpOnly refresh cookie before we
-      // give up and treat the session as logged out.
-      restoreSession();
-    } else {
-      setAuthChecked(true);
-    }
-
-    const params = new URLSearchParams(window.location.search);
-    const googleToken = new URLSearchParams(window.location.hash.slice(1)).get('google_token');
-    if (googleToken) {
-      setToken(googleToken);
-      window.history.replaceState({}, '', '/');
-      fetch('/api/users/me', { headers: { Authorization: `Bearer ${googleToken}` } })
-        .then(r => (r.ok ? r.json() : null))
-        .then(u => { if (u) { applyUser(u); setAuthChecked(true); } return null; })
-        .catch(() => {});
-      fetchHealth();
-      return;
-    }
-
-    if (getToken()) fetchHealth();
+    // Strip legacy Google fragments immediately; current callbacks use only
+    // the HttpOnly cookie and a harmless return marker.
+    if (window.location.hash.includes('google_token=')) window.history.replaceState({}, '', '/');
+    restoreSession({ isRetry: true });
 
     const googleReturn = parseGoogleReturn(window.location.search);
     if (googleReturn.connected) {

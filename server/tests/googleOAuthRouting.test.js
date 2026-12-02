@@ -14,7 +14,7 @@ const API = 'https://personal-ai-f2f9.onrender.com';
 const decode = state => JSON.parse(Buffer.from(state.split('.')[0], 'base64url').toString());
 
 async function setup(t, { googleId } = {}) {
-  const env = { NODE_ENV: 'production', PUBLIC_URL: API, JWT_SECRET: 'test-only-oauth-routing-signature-secret' };
+  const env = { NODE_ENV: 'test', OWNER_USERNAME: 'owner', PUBLIC_URL: API, JWT_SECRET: 'test-only-oauth-routing-signature-secret' };
   const keys = [...Object.keys(env), 'FRONTEND_URL', 'EXTRA_ALLOWED_ORIGINS'];
   const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   for (const key of keys) delete process.env[key];
@@ -40,10 +40,12 @@ async function setup(t, { googleId } = {}) {
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const request = (url, options = {}) => fetch(new URL(url, base), { ...options, redirect: 'manual' });
+  let browserCookie;
+  const request = (url, options = {}) => fetch(new URL(url, base), { ...options, headers: { ...(browserCookie ? { Cookie: browserCookie } : {}), ...options.headers }, redirect: 'manual' });
   const start = async origin => {
     const response = await request(`/api/auth/google/signin?origin=${encodeURIComponent(origin)}`);
     assert.equal(response.status, 302);
+    browserCookie = response.headers.get('set-cookie').split(';')[0];
     return new URL(response.headers.get('location'));
   };
   return { request, start, exchanges };
@@ -102,8 +104,9 @@ test('the forwarded sign-in issues a host-only refresh cookie that can restore t
   assert.equal(completed.status, 302);
   const destination = new URL(completed.headers.get('location'));
   assert.equal(destination.origin, FRONTEND);
-  const access = new URLSearchParams(destination.hash.slice(1)).get('google_token');
-  assert.equal(verifyToken(access).userId, account.id);
+  assert.equal(destination.hash, '');
+  assert.equal(destination.searchParams.get('google_signed_in'), 'true');
+  assert.doesNotMatch(destination.href, /token=/);
   assert.deepEqual(exchanges, [{ origin: API, code: 'test-code' }]);
   const cookie = completed.headers.get('set-cookie');
   assert.match(cookie, /^refresh_token=/);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apiFetch, clearSession, getToken, setToken } from '../src/api.js';
+import { apiFetch, clearSession, getToken, setToken, fetchSession } from '../src/api.js';
 import { checkSession } from '../src/sessionCheck.js';
 
 if (typeof globalThis.localStorage?.getItem !== 'function') {
@@ -92,4 +92,44 @@ test('a request without a token does not try to refresh an anonymous session', a
   clearSession();
   assert.equal((await apiFetch('/api/users/me')).status, 401);
   assert.deepEqual(calls, ['/api/users/me']);
+});
+
+test('a reload restores an empty in-memory session from the HttpOnly cookie', async t => {
+  clearSession();
+  localStorage.setItem('devos_token', 'legacy-token-must-not-be-used');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    calls.push(url);
+    if (url === '/api/auth/refresh') return reply(200, { token: 'cookie-restored-token' });
+    assert.equal(opts.headers.Authorization, 'Bearer cookie-restored-token');
+    return reply(200, { id: 7, username: 'reviewer' });
+  });
+  t.after(clearSession);
+  assert.equal((await fetchSession()).status, 200);
+  assert.deepEqual(calls, ['/api/auth/refresh', '/api/users/me']);
+  assert.equal(localStorage.getItem('devos_token'), null);
+});
+
+test('reload distinguishes expired refresh cookies from temporary outages', async t => {
+  for (const status of [401, 503]) {
+    clearSession();
+    t.mock.method(globalThis, 'fetch', async () => reply(status, {}));
+    assert.equal((await checkSession(fetchSession)).status, status === 401 ? 'invalid' : 'unavailable');
+    assert.equal(getToken(), null);
+  }
+});
+
+test('logout and a new login cannot be overwritten by a late refresh response', async t => {
+  for (const replacement of [null, 'new-account-token']) {
+    clearSession();
+    let finish;
+    t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { finish = resolve; }));
+    const restoring = fetchSession();
+    clearSession();
+    if (replacement) setToken(replacement);
+    finish(reply(200, { token: 'late-token-from-old-session' }));
+    await assert.rejects(restoring, { code: 'SESSION_CHANGED' });
+    assert.equal(getToken(), replacement);
+  }
+  clearSession();
 });

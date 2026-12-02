@@ -83,7 +83,7 @@ export function tokenVersionOf(row) {
   return Number(row?.token_version ?? row?.tokenVersion ?? 0) || 0;
 }
 
-// Short-lived access token — sent in response body, stored in localStorage by frontend.
+// Short-lived access token — sent in response body, held in memory by the frontend.
 export function signToken(user) {
   return jwt.sign({ userId: user.id, username: user.username, type: 'access' }, getJwtSecret(), { expiresIn: '15m' });
 }

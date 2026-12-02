@@ -204,3 +204,15 @@ the signature and trusted origins, then forwards to the frontend proxy without
 consuming state. The final hop checks the cookie and consumes the same nonce;
 forwarding never extends expiry. Previously issued OAuth links must be restarted
 after deployment. Callback errors are logged without raw provider error objects.
+
+## Browser sessions (#441)
+
+Access tokens live only in the client module's memory. Any legacy `devos_token`
+localStorage entry is removed without being read or reused. Reloads and new tabs
+restore access through `POST /api/auth/refresh` and its existing host-only HttpOnly,
+Secure (HTTPS), SameSite=Lax cookie. Google callbacks set this cookie and redirect
+with a status marker only; access tokens no longer appear in URL fragments.
+Concurrent renewals share one request. A logout or new login invalidates in-flight
+refresh responses so an older account cannot replace the new session. Temporary
+refresh failures show retry; an explicit 401 returns to sign-in. Sign-out also
+requests cookie deletion when memory has no token. CSP remains enforced.

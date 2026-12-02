@@ -1,23 +1,38 @@
 // client/src/api.js
 // Thin fetch wrapper that attaches the auth token to every request, and the
 // session module: getToken/setToken/clearSession are the only code that
-// should touch 'devos_token' directly.
+// owns the in-memory access token. Durable sessions use the HttpOnly cookie.
 const TOKEN_KEY      = 'devos_token';
 const ONBOARDING_KEY = 'devos_onboarding'; // cleared alongside the token — see clearSession()
+let accessToken = null;
+let sessionVersion = 0;
+let refreshPromise = null;
+
+function removeLegacyToken() {
+  try { globalThis.localStorage?.removeItem(TOKEN_KEY); } catch { /* storage may be disabled */ }
+}
+removeLegacyToken();
 
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY);
+  removeLegacyToken();
+  return accessToken;
 }
 
 export function setToken(token) {
-  localStorage.setItem(TOKEN_KEY, token);
+  accessToken = token;
+  sessionVersion += 1;
+  refreshPromise = null;
+  removeLegacyToken();
 }
 
 // Token-only clear — for call sites that must not touch the onboarding flag
 // (e.g. a 401 mid-onboarding, or account deletion). Does not navigate or
 // reset React state; callers keep doing that themselves.
 export function clearToken() {
-  localStorage.removeItem(TOKEN_KEY);
+  accessToken = null;
+  sessionVersion += 1;
+  refreshPromise = null;
+  removeLegacyToken();
 }
 
 // Removes every cached copy of account data (emails, GitHub, chat history and
@@ -45,11 +60,10 @@ export function clearSession() {
 // refresh token in an httpOnly cookie and exposes POST /api/auth/refresh to
 // silently mint a new access token from it. Share one in-flight refresh
 // across concurrent 401s so we don't hit the endpoint once per request.
-let refreshPromise = null;
-
 function refreshAccessToken() {
   if (!refreshPromise) {
-    refreshPromise = fetch('/api/auth/refresh', { method: 'POST' })
+    const version = sessionVersion;
+    const pending = fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
       .then(async r => {
         if (!r.ok) {
           const error = new Error('Could not refresh your session. Try again.');
@@ -60,10 +74,17 @@ function refreshAccessToken() {
         }
         const data = await r.json();
         if (typeof data?.token !== 'string' || !data.token) throw new Error('Could not refresh your session. Try again.');
-        setToken(data.token);
+        if (version !== sessionVersion) {
+          const error = new Error('Session changed while refreshing.');
+          error.code = 'SESSION_CHANGED';
+          throw error;
+        }
+        accessToken = data.token;
+        removeLegacyToken();
         return data.token;
       })
-      .finally(() => { refreshPromise = null; });
+      .finally(() => { if (refreshPromise === pending) refreshPromise = null; });
+    refreshPromise = pending;
   }
   return refreshPromise;
 }
@@ -86,4 +107,17 @@ export async function apiFetch(url, opts = {}) {
   }
 
   return res;
+}
+
+// Reloads and new tabs have no access token. Recover only through the HttpOnly
+// cookie; a removed legacy localStorage token is never trusted as a fallback.
+export async function fetchSession() {
+  if (!getToken()) {
+    try { await refreshAccessToken(); }
+    catch (error) {
+      if (error.code === 'SESSION_EXPIRED') return new Response(null, { status: 401 });
+      throw error;
+    }
+  }
+  return apiFetch('/api/users/me');
 }

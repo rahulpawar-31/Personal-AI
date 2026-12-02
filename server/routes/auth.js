@@ -158,9 +158,8 @@ router.get('/api/auth/google/callback', async (req, res) => {
 
       await auth.saveTokens(tokens, user.id);
       const jwtUser = { id: user.id, username: user.username, tokenVersion: userService.tokenVersionOf(user) };
-      const token   = userService.signToken(jwtUser);
       userService.setRefreshCookie(res, jwtUser);
-      return res.redirect(`${redirectBase}/#google_token=${token}`);
+      return res.redirect(`${redirectBase}/?google_signed_in=true`);
     }
 
     const userId = typeof state.uid === 'number' ? state.uid : null;
