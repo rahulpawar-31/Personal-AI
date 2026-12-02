@@ -398,7 +398,7 @@ assert_status   "signup with a username that is not the owner is refused" 400 "$
 assert_contains "the refusal says signups are invite-only" "$STRANGER_BODY" "invite-only"
 
 OWNER_RESP=$(signup "$OWNER_NAME")
-assert_contains "signup with the owner username is accepted and returns a token" "$OWNER_RESP" '"token"'
+assert_contains "public signup cannot claim even the owner username" "$OWNER_RESP" "invite-only"
 
 # The gate ignores letter case, matching how usernames are stored (lowercased).
 CASE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/auth/signup" \

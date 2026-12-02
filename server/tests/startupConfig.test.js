@@ -80,3 +80,9 @@ test('assertProductionConfig refuses to start on Render without NODE_ENV=product
   assert.deepEqual(codes, [1], 'only the run missing NODE_ENV exits; a complete production config does not');
   assert.ok(lines.some(l => /NODE_ENV must be "production" on Render/.test(l)));
 });
+
+test('Vercel Node hosts cannot skip production checks and owner names must be provisionable', () => {
+  assert.equal(hostingProblems({ VERCEL: '1' }).length, 1);
+  assert.deepEqual(hostingProblems({ VERCEL: '1', NODE_ENV: 'production' }), []);
+  assert.match(productionConfigProblems({ ...complete, OWNER_USERNAME: 'bad owner' })[0], /OWNER_USERNAME/);
+});

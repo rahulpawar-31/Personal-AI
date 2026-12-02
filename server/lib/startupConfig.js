@@ -28,7 +28,9 @@ export function productionConfigProblems(env = process.env) {
     problems.push('DATABASE_URL must be set (the JSON-file store is for development only)');
   }
   if (!env.OWNER_USERNAME?.trim()) {
-    problems.push('OWNER_USERNAME must be set (without it, signup is open to anyone)');
+    problems.push('OWNER_USERNAME must be set for out-of-band owner provisioning');
+  } else if (!/^\w{3,32}$/.test(env.OWNER_USERNAME.trim())) {
+    problems.push('OWNER_USERNAME must be 3–32 letters, numbers or underscores');
   }
   return problems;
 }
@@ -40,8 +42,9 @@ export function productionConfigProblems(env = process.env) {
 // a developer's machine, so seeing it without NODE_ENV=production means the
 // service is misconfigured. Deliberately not folded into isProduction().
 export function hostingProblems(env = process.env) {
-  if (isProduction(env) || env.RENDER !== 'true') return [];
-  return ['NODE_ENV must be "production" on Render (RENDER=true is set but NODE_ENV is not); without it the production safety checks are skipped'];
+  if (isProduction(env)) return [];
+  const host = env.RENDER === 'true' ? 'Render' : env.VERCEL === '1' ? 'Vercel' : null;
+  return host ? [`NODE_ENV must be "production" on ${host}; without it the production safety checks are skipped`] : [];
 }
 
 // Things worth saying at boot that are not reason to stop. A webhook allow-list

@@ -149,7 +149,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
         if (existing) {
           await userService.dbLinkGoogleId(existing.id, googleId);
           user = existing;
-        } else if (process.env.OWNER_USERNAME) {
+        } else if (!userService.isSignupAllowed('', process.env.OWNER_USERNAME)) {
           // Same P0 gate as password signup (server/services/users.js
           // createUser) — no existing account matched this Google identity,
           // so this would silently provision a brand-new account. In
