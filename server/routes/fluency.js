@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { assessFluency } from '../lib/fluency.js';
@@ -14,7 +15,7 @@ router.post('/api/fluency/assess', requireAuth, (req, res) => {
     return res.json(assessFluency(body));
   } catch (error) {
     if (error instanceof RangeError) return res.status(400).json({ error: error.message });
-    console.error('[fluency] assessment failed:', error);
+    logger.error('routes/fluency:17', '[fluency] assessment failed:', error);
     return res.status(500).json({ error: 'Could not assess the task' });
   }
 });

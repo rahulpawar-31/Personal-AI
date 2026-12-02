@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { GOOGLE_CAPABILITIES } from '../lib/googleScopes.js';
 import { linkVerifiedIdentity, recentlyAuthenticated } from '../lib/identityLink.js';
 import { dbLinkVerifiedGoogleIdentity } from '../services/db.js';
@@ -92,7 +93,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
   const callbackOrigin = state?.callbackOrigin ?? redirectBase;
 
   if (!state || !originAllowed || !isAllowedOrigin(callbackOrigin)) {
-    console.warn('[auth/google/callback] invalid or expired OAuth state — possible CSRF attempt or a stale/reused link');
+    logger.warn('routes/auth:95', '[auth/google/callback] invalid or expired OAuth state — possible CSRF attempt or a stale/reused link');
     return res.redirect(`${redirectBase}/?auth_error=google_failed&detail=invalid_state`);
   }
 
@@ -129,7 +130,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
         // (or creates), so it must be one Google has verified. See lib/googleProfile.js.
         const email = trustedGoogleEmail(profile.data);
         if (!email) {
-          console.warn('[auth/google/callback] rejected sign-in: Google did not return a verified email');
+          logger.warn('routes/auth:132', '[auth/google/callback] rejected sign-in: Google did not return a verified email');
           return res.redirect(`${redirectBase}/?auth_error=email_not_verified`);
         }
         const existing = await userService.dbFindByEmail(email);
@@ -141,7 +142,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
           // createUser) — no existing account matched this Google identity,
           // so this would silently provision a brand-new account. In
           // production (OWNER_USERNAME set) that's not allowed.
-          console.warn(`[auth/google/callback] rejected new-account provisioning via Google for unrecognized email (${email}) — signups are invite-only in production`);
+          logger.warn('routes/auth:144', `[auth/google/callback] rejected new-account provisioning via Google for unrecognized email (${email}) — signups are invite-only in production`);
           return res.redirect(`${redirectBase}/?auth_error=signup_disabled`);
         } else {
           const base = (email.split('@')[0] ?? name).replace(/\W/g, '').slice(0, 28) || 'user';
@@ -172,7 +173,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
 
     const userId = typeof state.uid === 'number' ? state.uid : null;
     if (!userId) {
-      console.error('[auth/google/callback] missing uid in OAuth state');
+      logger.error('routes/auth:175', '[auth/google/callback] missing uid in OAuth state');
       return res.redirect(`${redirectBase}/?auth_error=google_failed`);
     }
     const account = await userService.getUserById(userId);
@@ -184,7 +185,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
     await auth.saveTokens(tokens, userId);
     res.redirect(`${redirectBase}${googleReturnPath({ fromSettings: state.fromSettings })}`);
   } catch (err) {
-    console.error('[auth/google/callback] OAuth exchange failed');
+    logger.error('routes/auth:187', '[auth/google/callback] OAuth exchange failed');
     // A fixed code, never err.message: the redirect URL is visible in the
     // browser and is rendered as text on the sign-in page, so raw error text
     // would leak internals and let a crafted link show arbitrary wording.
@@ -245,7 +246,7 @@ router.post('/api/auth/login', authLimiter, loginAccountLimiter, async (req, res
     // limit). A server-side failure, such as a database outage, is a 503 with a
     // fixed message, so it neither locks anyone out nor leaks internals.
     const status = userService.loginFailureStatus(err);
-    if (status !== 401) console.error('[auth/login] sign-in failed on the server:', err.message);
+    if (status !== 401) logger.error('routes/auth:248', '[auth/login] sign-in failed on the server:', err);
     res.status(status).json({ error: status === 401 ? err.message : 'Sign-in is temporarily unavailable. Please try again in a moment.' });
   }
 });
@@ -292,7 +293,7 @@ router.post('/api/auth/logout', logoutLimiter, async (req, res) => {
     try {
       revoked = (await userService.endSessions(userId)) !== null;
     } catch (err) {
-      console.error('[auth/logout] could not end sessions:', err.message);
+      logger.error('routes/auth:295', '[auth/logout] could not end sessions:', err);
     }
   }
   res.json({ ok: true, revoked });

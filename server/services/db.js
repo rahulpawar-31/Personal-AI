@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/db.js
 // Postgres when DATABASE_URL is set; JSON file fallback for local dev.
 //
@@ -210,10 +211,10 @@ export async function initDB() {
       // In production the JSON store would be empty (ephemeral filesystem), which
       // lets anyone register the owner username during an outage. Fail closed.
       if (isProduction()) {
-        console.error('[db] Postgres init failed in production — refusing to fall back to the JSON store:', err.message);
+        logger.error('services/db:213', '[db] Postgres init failed in production — refusing to fall back to the JSON store:', err);
         throw err;
       }
-      console.error('[db] Postgres init failed:', err.message, '— falling back to JSON store');
+      logger.error('services/db:216', '[db] Postgres init failed:', err, '— falling back to JSON store');
       pool = null;
     }
   } else {

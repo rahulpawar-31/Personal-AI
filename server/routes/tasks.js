@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import notion   from '../services/notion.js';
 import todoist  from '../services/todoist.js';
@@ -65,7 +66,7 @@ router.post('/api/tasks', requireAuth, async (req, res) => {
     if (notionReady(creds)) {
       const [notionTask] = await Promise.all([
         notion.createTask(trimmed, 'Not started', creds),
-        todoist.createTask(trimmed, 'today', creds).catch(err => console.error('[todoist sync]', err.message)),
+        todoist.createTask(trimmed, 'today', creds).catch(err => logger.error('routes/tasks:68', '[todoist sync]', err)),
       ]);
       return res.json(notionTask);
     }

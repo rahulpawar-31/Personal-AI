@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/slack.js
 import { WebClient } from '@slack/web-api';
 
@@ -26,8 +27,8 @@ export async function sendDM(text, creds = {}) {
   } catch (err) {
     const code = err.data?.error ?? err.code ?? '';
     const codeSuffix = code ? ` (${code})` : '';
-    console.error(`[slack] sendDM failed${codeSuffix}: ${err.message}`);
-    if (err.data) console.error('[slack] sendDM response:', JSON.stringify(err.data));
+    logger.error('services/slack:29', `[slack] sendDM failed${codeSuffix}: ${err.message}`);
+    if (err.data) logger.error('services/slack:30', '[slack] sendDM response:', JSON.stringify(err.data));
     return null;
   }
 }
@@ -106,8 +107,8 @@ export async function sendDigest(digest, creds = {}) {
   } catch (err) {
     const code = err.data?.error ?? err.code ?? '';
     const codeSuffix = code ? ` (${code})` : '';
-    console.error(`[slack] sendDigest failed${codeSuffix}: ${err.message}`);
-    if (err.data) console.error('[slack] sendDigest response:', JSON.stringify(err.data));
+    logger.error('services/slack:109', `[slack] sendDigest failed${codeSuffix}: ${err.message}`);
+    if (err.data) logger.error('services/slack:110', '[slack] sendDigest response:', JSON.stringify(err.data));
     return null;
   }
 }

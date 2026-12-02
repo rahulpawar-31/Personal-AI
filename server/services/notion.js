@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/notion.js
 import { Client } from '@notionhq/client';
 
@@ -48,7 +49,7 @@ export async function getTasks(creds = {}, { throwOnError = false } = {}) {
     }));
   } catch (err) {
     const hint = err.code === 'unauthorized' ? ' (check NOTION_API_KEY)' : '';
-    console.error('[notion] getTasks:', err.message + hint);
+    logger.error('services/notion:51', '[notion] getTasks:', err.message + hint);
     if (throwOnError) throw err;
     return [];
   }
@@ -80,7 +81,7 @@ export async function getCompletedSince(creds = {}, sinceISO) {
       completedAt: page.last_edited_time ?? null,
     }));
   } catch (err) {
-    console.error('[notion] getCompletedSince:', err.message);
+    logger.error('services/notion:83', '[notion] getCompletedSince:', err);
     return [];
   }
 }
@@ -98,7 +99,7 @@ export async function createTask(title, status = 'Not started', creds = {}) {
     return { id: page.id, title, status, url: page.url };
   } catch (err) {
     if (err.code === 'unauthorized') throw new Error('Notion API token is invalid or expired — update it in Settings → Notion');
-    console.error('[notion] createTask:', err.message);
+    logger.error('services/notion:101', '[notion] createTask:', err);
     throw err;
   }
 }
@@ -112,7 +113,7 @@ export async function updateTaskStatus(pageId, status, creds = {}) {
     });
     return { id: pageId, status };
   } catch (err) {
-    console.error('[notion] updateTaskStatus:', err.message);
+    logger.error('services/notion:115', '[notion] updateTaskStatus:', err);
     throw err;
   }
 }
@@ -135,7 +136,7 @@ export async function getNotes(creds = {}) {
     }));
   } catch (err) {
     const hint = err.code === 'unauthorized' ? ' (check NOTION_API_KEY)' : '';
-    console.error('[notion] getNotes:', err.message + hint);
+    logger.error('services/notion:138', '[notion] getNotes:', err.message + hint);
     return [];
   }
 }
@@ -155,7 +156,7 @@ export async function createNote(title, body = '', creds = {}) {
     return { id: page.id, title, url: page.url };
   } catch (err) {
     if (err.code === 'unauthorized') throw new Error('Notion API token is invalid or expired — update it in Settings → Notion');
-    console.error('[notion] createNote:', err.message);
+    logger.error('services/notion:158', '[notion] createNote:', err);
     throw err;
   }
 }
@@ -169,7 +170,7 @@ export async function updateTask(pageId, patches = {}, creds = {}) {
     await notion.pages.update({ page_id: pageId, properties });
     return { id: pageId, ...patches };
   } catch (err) {
-    console.error('[notion] updateTask:', err.message);
+    logger.error('services/notion:172', '[notion] updateTask:', err);
     throw err;
   }
 }
@@ -180,7 +181,7 @@ export async function deleteTask(pageId, creds = {}) {
     await notion.pages.update({ page_id: pageId, archived: true });
     return { deleted: true, id: pageId };
   } catch (err) {
-    console.error('[notion] deleteTask:', err.message);
+    logger.error('services/notion:183', '[notion] deleteTask:', err);
     throw err;
   }
 }
@@ -260,7 +261,7 @@ export async function exportNotesAsMarkdown(creds = {}) {
       const slug    = note.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 60) || note.id;
       return { name: `${slug}.md`, content: md };
     } catch (err) {
-      console.error(`[notion] export failed for "${note.title}":`, err.message);
+      logger.error('services/notion:263', `[notion] export failed for "${note.title}":`, err);
       return { name: `${note.id}.md`, content: `# ${note.title}\n\n*Export failed: ${err.message}*` };
     }
   }));

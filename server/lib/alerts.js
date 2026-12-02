@@ -1,3 +1,4 @@
+import { logger } from './secureLogger.js';
 // server/lib/alerts.js
 // Alerts for the things that should not wait until the user opens the app: new
 // mail from a VIP sender, and a GitHub review request.
@@ -105,7 +106,7 @@ export async function runAlertsForUser(userId, prefs, { now = new Date(), deps =
         items.push(...vipAlerts(messages, vips, linkedAt));
       }
     } catch (err) {
-      console.error(`[alerts] VIP mail check failed for user ${userId}:`, err.message);
+      logger.error('lib/alerts:108', `[alerts] VIP mail check failed for user ${userId}:`, err);
     }
   }
 
@@ -114,7 +115,7 @@ export async function runAlertsForUser(userId, prefs, { now = new Date(), deps =
       const creds = await deps.getCreds(userId);
       if (deps.githubReady(creds)) items.push(...reviewAlerts(await deps.fetchReviews(creds), linkedAt));
     } catch (err) {
-      console.error(`[alerts] review-request check failed for user ${userId}:`, err.message);
+      logger.error('lib/alerts:117', `[alerts] review-request check failed for user ${userId}:`, err);
     }
   }
 
@@ -132,7 +133,7 @@ export async function runAlertsForUser(userId, prefs, { now = new Date(), deps =
       await deps.unlink(userId);          // blocked the bot or deleted the chat: stop trying
       break;
     }
-    if (result.reason === 'failed') console.error(`[alerts] could not deliver to user ${userId}: ${result.error}`);
+    if (result.reason === 'failed') logger.error('lib/alerts:135', `[alerts] could not deliver to user ${userId}: ${result.error}`);
   }
   return { sent, held };
 }
@@ -152,13 +153,13 @@ export async function runDueAlerts({ now = new Date(), deps = defaultDueDeps } =
   const targets = linked.filter(p => active.has(String(p.userId)));
 
   await Promise.allSettled(targets.map(p =>
-    deps.runUser(p.userId, p, { now }).catch(err => console.error(`[cron/alerts] user ${p.userId}:`, err.message))
+    deps.runUser(p.userId, p, { now }).catch(err => logger.error('lib/alerts:155', `[cron/alerts] user ${p.userId}:`, err))
   ));
 
   // Old sent records only matter for the hourly limit and the once-only check, and
   // GitHub / Gmail stop returning an item long before 30 days.
   await deps.prune(new Date(now.getTime() - SENT_RETENTION_DAYS * DAY_MS).toISOString())
-    .catch(err => console.error('[cron/alerts] prune:', err.message));
+    .catch(err => logger.error('lib/alerts:161', '[cron/alerts] prune:', err));
   return targets.map(p => p.userId);
 }
 

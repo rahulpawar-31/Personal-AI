@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import crypto from 'crypto';
 import slack  from '../services/slack.js';
@@ -101,7 +102,7 @@ router.post('/api/webhook/github', async (req, res) => {
     }
 
   } catch (err) {
-    console.error('[webhook/github]', err.message);
+    logger.error('routes/webhooks:104', '[webhook/github]', err);
   }
 });
 

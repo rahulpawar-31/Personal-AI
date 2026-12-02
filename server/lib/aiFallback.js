@@ -1,3 +1,4 @@
+import { logger } from './secureLogger.js';
 // server/lib/aiFallback.js
 // Try each AI provider in order until one answers, and remember why each failed.
 //
@@ -111,7 +112,7 @@ export function emptyReplyError() {
 // code AI_UNAVAILABLE and status 503 whose message names each provider's cause.
 // A provider that does not answer in time counts as failed, like any other error.
 export async function runWithFallback(candidates, attempt, {
-  maxToolRetries = MAX_TOOL_RETRIES, warn = console.warn,
+  maxToolRetries = MAX_TOOL_RETRIES, warn = (...details) => logger.warn('ai.provider.failure', ...details),
   attemptTimeoutMs = ATTEMPT_TIMEOUT_MS, totalTimeoutMs = TOTAL_TIMEOUT_MS, now = Date.now,
   health = providerHealth, label = 'agent',
 } = {}) {
@@ -168,7 +169,7 @@ export async function runWithFallback(candidates, attempt, {
 // been yielded the caller has already shown it, so a failure after that is thrown,
 // not retried on another provider.
 export async function* streamWithFallback(candidates, makeStream, {
-  warn = console.warn, label = 'llm',
+  warn = (...details) => logger.warn('ai.provider.failure', ...details), label = 'llm',
   attemptTimeoutMs = ATTEMPT_TIMEOUT_MS, totalTimeoutMs = TOTAL_TIMEOUT_MS, now = Date.now,
   health = providerHealth,
 } = {}) {

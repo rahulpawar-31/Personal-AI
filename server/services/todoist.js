@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/todoist.js
 // Todoist API v1
 
@@ -60,7 +61,7 @@ export async function getTasks(filter = 'today | overdue', creds = {}, { throwOn
     const tasks = Array.isArray(data) ? data : (data.results ?? []);
     return tasks.map(formatTask);
   } catch (err) {
-    console.error('[todoist] getTasks:', err.message);
+    logger.error('services/todoist:63', '[todoist] getTasks:', err);
     if (throwOnError) throw err;
     return [];
   }
@@ -104,7 +105,7 @@ export async function getRecentlyCompleted(creds = {}, days = 30, { throwOnError
     // formatTask() only checks is_completed/checked, so mark it explicit here.
     return tasks.map(t => formatTask({ ...t, is_completed: true }));
   } catch (err) {
-    console.error('[todoist] getRecentlyCompleted:', err.message);
+    logger.error('services/todoist:107', '[todoist] getRecentlyCompleted:', err);
     if (throwOnError) throw err;
     return [];
   }
@@ -120,7 +121,7 @@ export async function updateTaskStatus(taskId, status, creds = {}) {
     if (!res.ok) throw new Error(`Todoist ${res.status}`);
     return { id: taskId, status };
   } catch (err) {
-    console.error('[todoist] updateTaskStatus:', err.message);
+    logger.error('services/todoist:123', '[todoist] updateTaskStatus:', err);
     throw err;
   }
 }
@@ -150,7 +151,7 @@ export async function updateTask(taskId, patches = {}, creds = {}) {
 
     return result ?? { id: taskId };
   } catch (err) {
-    console.error('[todoist] updateTask:', err.message);
+    logger.error('services/todoist:153', '[todoist] updateTask:', err);
     throw err;
   }
 }
@@ -162,7 +163,7 @@ export async function deleteTask(taskId, creds = {}) {
     if (!res.ok) throw new Error(`Todoist ${res.status}: ${await res.text()}`);
     return { deleted: true, id: taskId };
   } catch (err) {
-    console.error('[todoist] deleteTask:', err.message);
+    logger.error('services/todoist:165', '[todoist] deleteTask:', err);
     throw err;
   }
 }

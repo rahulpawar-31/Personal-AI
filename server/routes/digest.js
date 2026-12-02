@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { digestLimiter } from '../middleware/rateLimiter.js';
@@ -17,7 +18,7 @@ router.post('/api/digest/run', requireAuth, digestLimiter, async (req, res) => {
     const digest = await runDigest(req.user.userId, { sendToSlack: req.body?.sendToSlack === true });
     res.json(digest);
   } catch (err) {
-    console.error('[digest/run]', err);
+    logger.error('routes/digest:20', '[digest/run]', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -26,7 +27,7 @@ router.get('/api/digest/latest', requireAuth, async (req, res) => {
   try {
     res.json(await getLatestDigest(req.user.userId));
   } catch (err) {
-    console.error('[digest/latest]', err);
+    logger.error('routes/digest:29', '[digest/latest]', err);
     res.status(500).json({ error: 'Could not load your latest digest' });
   }
 });
@@ -39,7 +40,7 @@ router.get('/api/wrapup/latest', requireAuth, async (req, res) => {
     const prefs = effectiveSettings(await dbGetBriefPrefs(req.user.userId));
     res.json(prefs.wrapupEnabled ? await getLatestWrapup(req.user.userId) : null);
   } catch (err) {
-    console.error('[wrapup/latest]', err);
+    logger.error('routes/digest:42', '[wrapup/latest]', err);
     res.status(500).json({ error: 'Could not load your latest wrap-up' });
   }
 });
@@ -49,7 +50,7 @@ router.post('/api/wrapup/run', requireAuth, digestLimiter, async (req, res) => {
   try {
     res.json(await runWrapup(req.user.userId));
   } catch (err) {
-    console.error('[wrapup/run]', err);
+    logger.error('routes/digest:52', '[wrapup/run]', err);
     res.status(500).json({ error: 'Could not build your wrap-up' });
   }
 });
@@ -86,7 +87,7 @@ router.post('/api/wrapup/move-to-tomorrow', requireAuth, async (req, res) => {
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    console.error('[wrapup/move]', err);
+    logger.error('routes/digest:89', '[wrapup/move]', err);
     res.status(500).json({ error: 'Could not move that task' });
   }
 });
@@ -102,7 +103,7 @@ router.get('/api/digest/settings', requireAuth, async (req, res) => {
   try {
     res.json(briefSettingsResponse(await dbGetBriefPrefs(req.user.userId)));
   } catch (err) {
-    console.error('[digest/settings]', err);
+    logger.error('routes/digest:105', '[digest/settings]', err);
     res.status(500).json({ error: 'Could not load your brief settings' });
   }
 });
@@ -117,7 +118,7 @@ router.put('/api/digest/settings', requireAuth, async (req, res) => {
   try {
     res.json(briefSettingsResponse(await dbSaveBriefPrefs(req.user.userId, patch)));
   } catch (err) {
-    console.error('[digest/settings]', err);
+    logger.error('routes/digest:120', '[digest/settings]', err);
     res.status(500).json({ error: 'Could not save your brief settings' });
   }
 });

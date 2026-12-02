@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { executeAgentAction, untrustedExternalData } from '../lib/agentAction.js';
 import { Router } from 'express';
 import llm             from '../services/llm.js';
@@ -169,7 +170,7 @@ router.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
     }
 
   } catch (err) {
-    console.error('[chat]', err);
+    logger.error('routes/chat:172', '[chat]', err);
     // The stream has already answered 200 by now, so the error travels as an
     // event; make its text say what is wrong (e.g. a retired model).
     send({ type: 'error', text: friendlyAiError(err) });
@@ -208,7 +209,7 @@ router.post('/api/chat/agent', requireAuth, chatLimiter, async (req, res) => {
 
     res.json({ reply, intents: toolsUsed.length ? toolsUsed : ['general_chat'], affectedPanels });
   } catch (err) {
-    console.error('[chat/agent]', err);
+    logger.error('routes/chat:211', '[chat/agent]', err);
     // 503 only when no AI provider could answer; everything else is a 500.
     res.status(aiErrorStatus(err)).json({ error: err.message });
   }

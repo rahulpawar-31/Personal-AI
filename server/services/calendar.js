@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/calendar.js
 import { google } from 'googleapis';
 import { getAuthClient } from './auth.js';
@@ -29,7 +30,7 @@ export async function getUpcoming(userId, maxResults = 10) {
       authErr.code = 'GOOGLE_AUTH_REQUIRED';
       throw authErr;
     }
-    console.error('[calendar] getUpcoming:', err.message);
+    logger.error('services/calendar:32', '[calendar] getUpcoming:', err);
     return [];
   }
 }
@@ -54,7 +55,7 @@ export async function getWeekEvents(userId) {
       authErr.code = 'GOOGLE_AUTH_REQUIRED';
       throw authErr;
     }
-    console.error('[calendar] getWeekEvents:', err.message);
+    logger.error('services/calendar:57', '[calendar] getWeekEvents:', err);
     return [];
   }
 }
@@ -74,7 +75,7 @@ export async function getEventsBetween(userId, startISO, endISO) {
     });
     return (res.data.items ?? []).map(formatEvent);
   } catch (err) {
-    console.error('[calendar] getEventsBetween:', err.message);
+    logger.error('services/calendar:77', '[calendar] getEventsBetween:', err);
     return [];
   }
 }
@@ -115,7 +116,7 @@ export async function createEvent(userId, title, startISO, durationMinutes = 60,
     });
     return formatEvent(res.data);
   } catch (err) {
-    console.error('[calendar] createEvent:', err.message);
+    logger.error('services/calendar:118', '[calendar] createEvent:', err);
     throw err;
   }
 }
@@ -157,7 +158,7 @@ export async function createRecurringEvent(userId, title, days, time, durationMi
     const res = await c.events.insert({ calendarId: 'primary', requestBody });
     return formatEvent(res.data);
   } catch (err) {
-    console.error('[calendar] createRecurringEvent:', err.message);
+    logger.error('services/calendar:160', '[calendar] createRecurringEvent:', err);
     throw err;
   }
 }
@@ -253,7 +254,7 @@ Return a JSON object:
 
     return { event, brief };
   } catch (err) {
-    console.error('[calendar] generateMeetingBrief:', err.message);
+    logger.error('services/calendar:256', '[calendar] generateMeetingBrief:', err);
     return { event, brief: null };
   }
 }
@@ -283,7 +284,7 @@ export async function deleteEvent(userId, idOrTitle) {
     await c.events.delete({ calendarId: 'primary', eventId });
     return { deleted: true, id: eventId, title };
   } catch (err) {
-    console.error('[calendar] deleteEvent:', err.message);
+    logger.error('services/calendar:286', '[calendar] deleteEvent:', err);
     throw err;
   }
 }
@@ -316,7 +317,7 @@ export async function updateEvent(userId, idOrTitle, patches = {}) {
     const res = await c.events.patch({ calendarId: 'primary', eventId, requestBody });
     return formatEvent(res.data);
   } catch (err) {
-    console.error('[calendar] updateEvent:', err.message);
+    logger.error('services/calendar:319', '[calendar] updateEvent:', err);
     throw err;
   }
 }

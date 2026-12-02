@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/users.js
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
@@ -13,7 +14,7 @@ export { dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser };
 // lib/startupConfig.js). Random bytes, so it cannot be guessed from the clock.
 const _jwtFallback = crypto.randomBytes(32).toString('hex');
 if (!process.env.JWT_SECRET) {
-  console.warn('[auth] JWT_SECRET not set — using temporary secret; tokens will invalidate on restart');
+  logger.warn('services/users:16', '[auth] JWT_SECRET not set — using temporary secret; tokens will invalidate on restart');
 }
 
 export function getJwtSecret() {

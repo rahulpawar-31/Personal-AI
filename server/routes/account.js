@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import * as userService from '../services/users.js';
 import * as integrations from '../services/integrations.js';
@@ -18,7 +19,7 @@ async function disconnectRemovedUser(userId, heldTokens = null) {
     await auth.revokeGoogleTokens(heldTokens);
     await auth.disconnectUser(userId);
   } catch (err) {
-    console.warn(`[account] Could not clear connections for removed user ${userId}:`, err.message);
+    logger.warn('routes/account:21', `[account] Could not clear connections for removed user ${userId}:`, err);
   }
 }
 

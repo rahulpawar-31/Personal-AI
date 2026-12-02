@@ -356,3 +356,18 @@ credentials detected. No history rewriting or credential rotation was needed.
 Ignore rules do not untrack an already committed file; review `git ls-files`
 before adding new runtime paths. A scanner finding requires private triage and
 rotation if real, not printing its value in an issue or build log.
+
+## Sanitized security diagnostics (#450)
+
+Authentication, route and integration warnings/errors use `secureLogger` with a
+constant call-site event and generated diagnostic id. An allowlist retains only
+structured diagnostic fields such as status, known error codes, provider names,
+counts and request ids. Free text, provider messages, stack traces, headers,
+cookies, URLs, request/response bodies and unknown object fields are omitted or
+redacted. Circular values and getters cannot escape sanitization. AI fallback
+warnings use the same sink. Startup configuration messages remain fixed text
+naming settings, never values. This intentionally reduces message detail: use
+call-site/diagnostic ids and status codes for debugging, not raw provider objects.
+Existing logs and tracing history are not retroactively scrubbed; apply retention
+and access controls to those stores separately. Do not add credential-bearing
+free text to event identifiers (events in source are constants).

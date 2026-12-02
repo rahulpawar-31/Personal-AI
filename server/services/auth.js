@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { googleScopes } from '../lib/googleScopes.js';
 // server/services/auth.js
 // Google OAuth2 — per-user token storage.
@@ -49,7 +50,7 @@ export async function getAuthClient(userId) {
     const expectedGeneration = tokenStore.generation(userId);
     client.on('tokens', updated => {
       tokenStore.save(userId, updated, { merge: true, expectedGeneration })
-        .catch(() => console.warn('[auth] Could not persist refreshed Google credentials'));
+        .catch(() => logger.warn('services/auth:52', '[auth] Could not persist refreshed Google credentials'));
     });
   }
   return client;
@@ -111,7 +112,7 @@ export async function revokeGoogleTokens(tokens, { client = createOAuth2Client()
     ]);
     return true;
   } catch (err) {
-    console.warn('[auth] Could not revoke the Google token:', err.message);
+    logger.warn('services/auth:114', '[auth] Could not revoke the Google token:', err);
     return false;
   } finally {
     clearTimeout(timer);

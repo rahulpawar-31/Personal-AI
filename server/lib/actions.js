@@ -1,3 +1,4 @@
+import { logger } from './secureLogger.js';
 import llm      from '../services/llm.js';
 import notion   from '../services/notion.js';
 import gmail    from '../services/gmail.js';
@@ -346,7 +347,7 @@ export async function executeAction(intent, params, originalMessage = '', creds 
       if (params.date) {
         const resolved = resolveDate(params.date, await getUserTimezone(userId));
         if (!resolved) return { error: `Could not parse date "${params.date}". Use format: YYYY-MM-DDTHH:MM` };
-        console.log(`[create_event] title="${params.title}" raw="${params.date}" resolved="${resolved}"`);
+        logger.info('lib/actions:349', `[create_event] title="${params.title}" raw="${params.date}" resolved="${resolved}"`);
         return await calendar.createEvent(userId, params.title, resolved, params.duration ?? 60);
       }
       return { error: 'Provide a date for a single event, or days + time for a recurring event.' };
@@ -475,7 +476,7 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     },
 
     async run_digest() {
-      runDigest(userId).catch(console.error);
+      runDigest(userId).catch(error => logger.error('lib/actions:478', error));
       return { triggered: true, message: 'Digest is running in the background.' };
     },
 

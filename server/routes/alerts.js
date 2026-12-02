@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { dbGetAlertPrefs, dbSaveAlertPrefs, dbUnlinkTelegram } from '../services/db.js';
@@ -28,7 +29,7 @@ router.get('/api/alerts/settings', requireAuth, async (req, res) => {
   try {
     res.json(await settingsResponse(req.user.userId));
   } catch (err) {
-    console.error('[alerts/settings]', err);
+    logger.error('routes/alerts:31', '[alerts/settings]', err);
     res.status(500).json({ error: 'Could not load your alert settings' });
   }
 });
@@ -44,7 +45,7 @@ router.put('/api/alerts/settings', requireAuth, async (req, res) => {
     await dbSaveAlertPrefs(req.user.userId, patch);
     res.json(await settingsResponse(req.user.userId));
   } catch (err) {
-    console.error('[alerts/settings]', err);
+    logger.error('routes/alerts:47', '[alerts/settings]', err);
     res.status(500).json({ error: 'Could not save your alert settings' });
   }
 });
@@ -61,7 +62,7 @@ router.post('/api/alerts/vips', requireAuth, async (req, res) => {
     await memory.addVIP(req.user.userId, email, name);
     res.json(await settingsResponse(req.user.userId));
   } catch (err) {
-    console.error('[alerts/vips]', err);
+    logger.error('routes/alerts:64', '[alerts/vips]', err);
     res.status(500).json({ error: 'Could not add that VIP' });
   }
 });
@@ -79,7 +80,7 @@ router.delete('/api/alerts/vips', requireAuth, async (req, res) => {
     await memory.removeVIP(req.user.userId, email);
     res.json(await settingsResponse(req.user.userId));
   } catch (err) {
-    console.error('[alerts/vips]', err);
+    logger.error('routes/alerts:82', '[alerts/vips]', err);
     res.status(500).json({ error: 'Could not remove that VIP' });
   }
 });
@@ -94,7 +95,7 @@ router.post('/api/alerts/telegram/link', requireAuth, async (req, res) => {
     const code = await startLink(req.user.userId);
     res.json({ url: telegram.deepLink(code) });
   } catch (err) {
-    console.error('[alerts/telegram]', err);
+    logger.error('routes/alerts:97', '[alerts/telegram]', err);
     res.status(500).json({ error: 'Could not start linking Telegram' });
   }
 });
@@ -104,7 +105,7 @@ router.delete('/api/alerts/telegram', requireAuth, async (req, res) => {
     await dbUnlinkTelegram(req.user.userId);
     res.json(await settingsResponse(req.user.userId));
   } catch (err) {
-    console.error('[alerts/telegram]', err);
+    logger.error('routes/alerts:107', '[alerts/telegram]', err);
     res.status(500).json({ error: 'Could not disconnect Telegram' });
   }
 });
@@ -126,7 +127,7 @@ router.post('/api/telegram/webhook', async (req, res) => {
       ? 'Connected. You will get alerts for VIP email and review requests here.'
       : 'That link has expired or was already used. Open Settings in the app and connect Telegram again.');
   } catch (err) {
-    console.error('[telegram/webhook]', err.message);
+    logger.error('routes/alerts:129', '[telegram/webhook]', err);
   }
 });
 

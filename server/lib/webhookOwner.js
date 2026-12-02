@@ -1,3 +1,4 @@
+import { logger } from './secureLogger.js';
 // server/lib/webhookOwner.js
 // Finds whose Slack should receive a GitHub webhook event.
 //
@@ -18,7 +19,7 @@ export async function findOwnerCreds(repoFullName, { listUserIds, getCreds }) {
   const settled = await Promise.allSettled(userIds.map(id => getCreds(id)));
   const credsList = settled.map((r, i) => {
     if (r.status === 'fulfilled') return r.value;
-    console.warn(`[webhook/github] could not load credentials for user ${userIds[i]}: ${r.reason?.message ?? r.reason}`);
+    logger.warn('lib/webhookOwner:21', `[webhook/github] could not load credentials for user ${userIds[i]}: ${r.reason?.message ?? r.reason}`);
     return null;
   });
   return credsList.find(c =>
