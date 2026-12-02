@@ -8,6 +8,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { isProduction } from '../lib/env.js';
+import { databaseConfig } from '../lib/databaseConfig.js';
 import {
   createPostgresUserStore, createJsonFileUserStore,
 } from './stores/userStore.js';
@@ -50,22 +51,7 @@ export async function initDB() {
     try {
       const { default: pkg } = await import('pg');
       const Pool = pkg.Pool ?? pkg;
-      // Neon (and most hosted Postgres) requires SSL.
-      // rejectUnauthorized:false works everywhere; for Neon the cert is valid so
-      // we can set it to true when the URL contains neon.tech.
-      const isNeon = process.env.DATABASE_URL.includes('neon.tech');
-      // Add uselibpqcompat to silence pg's SSL deprecation warning on Neon URLs
-      const connStr = isNeon && !process.env.DATABASE_URL.includes('uselibpqcompat')
-        ? process.env.DATABASE_URL.replace('sslmode=require', 'sslmode=require&uselibpqcompat=true')
-        : process.env.DATABASE_URL;
-      pool = new Pool({
-        connectionString: connStr,
-        ssl: isNeon ? { rejectUnauthorized: true } : { rejectUnauthorized: false },
-        // Neon serverless connections can be idle-dropped — keep pool small
-        max: isNeon ? 5 : 10,
-        idleTimeoutMillis: isNeon ? 10000 : 30000,
-        connectionTimeoutMillis: 5000,
-      });
+      pool = new Pool(databaseConfig());
 
       // ── Users table ───────────────────────────────────────────────────────────
       await pool.query(`
@@ -212,7 +198,7 @@ export async function initDB() {
         )
       `);
 
-      console.log(`[db] ${isNeon ? 'Neon' : 'Postgres'} connected — schema ready (users + user_integrations + user_memory)`);
+      console.log('[db] Postgres connected — schema ready (users + user_integrations + user_memory)');
     } catch (err) {
       // In production the JSON store would be empty (ephemeral filesystem), which
       // lets anyone register the owner username during an outage. Fail closed.

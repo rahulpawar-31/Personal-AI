@@ -220,3 +220,10 @@ provisioning if Google sign-in should match the owner's verified email.
 Render must set `NODE_ENV=production` (declared in `render.yaml`); the VPS workflow
 sets it explicitly when reloading PM2. Vercel hosts static files and proxies API
 requests to Render; if used as a Node host it must also set `NODE_ENV=production`.
+
+Database TLS verifies both the trusted certificate chain and hostname by default.
+`sslmode` URL parameters cannot disable this. Set `DATABASE_CA_FILE` to a trusted
+PEM CA bundle (or `DATABASE_CA_CERT` to PEM contents) for a private database CA;
+existing `sslrootcert` URL paths are also supported. Self-signed/untrusted remote
+certificates fail closed. `DATABASE_SSL=false` is accepted only outside production
+for `localhost`, `127.0.0.1` or `::1`; do not use it for a remote database.
