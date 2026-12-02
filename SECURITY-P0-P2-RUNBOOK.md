@@ -170,3 +170,20 @@ The per-address rate limits use the address Express calls `req.ip`. Behind Verce
 - [ ] P0 (remaining) — platform-level access gate live on both Vercel and Render, verified via outside curl
 - [ ] P1 — every credential rotated/revoked, old values confirmed rejected
 - [ ] P2 — documented answer on prior exploitation (or "inconclusive")
+
+## Google OAuth token storage (#439)
+
+Google credentials use encrypted `user_integrations` persistence in Postgres or
+`server/integrations.json` for development, with an in-memory cache. New plaintext
+`tokens/*.json` files are never written. Startup migrates old per-user files and
+`tokens.json` to encrypted persistence, then removes the originals only after the
+save succeeds. Pending migration files use mode 0600 and their directory 0700.
+A failed migration keeps the source and logs a generic warning; fix persistence
+and restart before removing it. Disconnect clears memory, encrypted persistence
+and both legacy locations. Late refresh events cannot restore a disconnected grant.
+
+Back up the encrypted store; keep `ENCRYPTION_SECRET` in a separate restricted
+secret store. Do not include `server/tokens/` or `server/tokens.json` in new backups.
+Existing backups may still hold plaintext credentials: remove them according to
+your retention policy, and revoke/reconnect Google if those backups were exposed.
+Encryption does not remove credentials from an older backup automatically.
