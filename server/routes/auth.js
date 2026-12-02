@@ -156,6 +156,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
         }
       }
 
+      if (user.isActive === false || user.is_active === false) return res.redirect(`${redirectBase}/?auth_error=google_failed`);
       await auth.saveTokens(tokens, user.id);
       const jwtUser = { id: user.id, username: user.username, tokenVersion: userService.tokenVersionOf(user) };
       userService.setRefreshCookie(res, jwtUser);
@@ -297,18 +298,14 @@ router.post('/api/auth/logout', logoutLimiter, async (req, res) => {
   res.json({ ok: true, revoked });
 });
 
-router.get('/api/users/me', async (req, res) => {
-  const auth_header = req.headers.authorization;
-  if (!auth_header?.startsWith('Bearer ')) return res.status(401).json({ error: 'No token' });
+router.get('/api/users/me', requireAuth, async (req, res) => {
   try {
-    const payload = userService.verifyAccessToken(auth_header.slice(7));
-    const user    = await userService.getUserById(payload.userId);
-    if (!user) return res.status(404).json({ error: 'User not found' });
     const { dbIsAdmin } = await import('../services/db.js');
-    const isAdmin = await dbIsAdmin(payload.userId);
+    const isAdmin = await dbIsAdmin(req.user.userId);
+    const user = req.account;
     res.json({ id: user.id, username: user.username, email: user.email, isAdmin, role: user.role ?? null });
   } catch {
-    res.status(401).json({ error: 'Invalid or expired token' });
+    res.status(503).json({ error: 'Account temporarily unavailable' });
   }
 });
 

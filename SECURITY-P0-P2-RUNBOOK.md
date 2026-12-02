@@ -269,3 +269,13 @@ LinkedIn content and deleting real accounts were not performed. Issue #415 still
 needs private Render logs or a controlled provider reproduction to confirm the
 cause of Gemini latency. Existing timeout/fallback/cooldown coverage passes; no
 model settings or production provider configuration were changed here.
+
+## Immediate access-session revocation (#444)
+
+Access tokens now carry the account token version. Every protected request,
+including admin and `/api/users/me`, reads the current account and rejects deleted,
+inactive or revoked sessions. Datastore failure returns 503 without running the
+handler. Logout and password changes bump the same version for both access and
+refresh credentials. Legacy access tokens without a version are rejected and
+must be refreshed or signed in again. No authentication-state cache delays
+revocation. This adds one account lookup to each authenticated request.

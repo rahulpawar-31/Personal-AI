@@ -66,7 +66,7 @@ export function loginFailureStatus(err) {
 export async function loginUser(username, password) {
   if (!username || !password) throw new LoginError('Username and password are required');
   const user = await dbFindByUsername(username);
-  if (!user) throw new LoginError('Invalid username or password');
+  if (!user || user.isActive === false || user.is_active === false) throw new LoginError('Invalid username or password');
 
   // Handle both Postgres (snake_case) and JSON file (camelCase) schemas
   const hash = user.password_hash ?? user.passwordHash;
@@ -85,7 +85,7 @@ export function tokenVersionOf(row) {
 
 // Short-lived access token — sent in response body, held in memory by the frontend.
 export function signToken(user) {
-  return jwt.sign({ userId: user.id, username: user.username, type: 'access' }, getJwtSecret(), { expiresIn: '15m' });
+  return jwt.sign({ userId: user.id, username: user.username, type: 'access', tv: tokenVersionOf(user) }, getJwtSecret(), { expiresIn: '15m' });
 }
 
 // Long-lived refresh token — sent as httpOnly cookie only.
@@ -97,11 +97,11 @@ export function signRefreshToken(user) {
 // the account's number (endSessions) therefore ends every session at once.
 // Tokens issued before this existed have no number, which counts as 0.
 export function refreshTokenIsCurrent(payload, account) {
-  return (payload?.tv ?? 0) === (account?.tokenVersion ?? 0);
+  return (payload?.tv ?? 0) === tokenVersionOf(account);
 }
 
 // Ends every session of a user: their refresh tokens stop working at once.
-// Access tokens already handed out last until they expire (15 minutes).
+// Access and refresh tokens are checked against this number on every use.
 // Returns the new number, or null if the user does not exist.
 export async function endSessions(userId) {
   return dbBumpTokenVersion(userId);

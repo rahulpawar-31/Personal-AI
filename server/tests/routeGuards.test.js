@@ -16,7 +16,6 @@ const PUBLIC = {
   'POST /api/auth/logout':          'only clears the caller\'s own cookie',
   'GET /api/auth/google/signin':    'starts Google sign-in',
   'GET /api/auth/google/callback':  'verifies browser-bound, single-use signed OAuth state instead',
-  'GET /api/users/me':              'checks the bearer token itself and returns 401 without one',
   'GET /api/webhook/info':          'static info about the webhook URL, no user data',
   'POST /api/webhook/github':       'authenticated by the HMAC signature of the body',
   'POST /api/telegram/webhook':     'authenticated by the secret token Telegram echoes in a header',
