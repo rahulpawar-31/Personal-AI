@@ -22,3 +22,9 @@ server/wrapups.json
 server/alerts.json
 
 server/refresh_sessions.json
+
+# Environment variants and per-user runtime memory contain private data.
+.env.*
+!.env.example
+!.env.*.example
+server/memory_*.json

@@ -341,3 +341,18 @@ grants are not automatically narrowed: revoke the app in Google Account security
 then sign in and reconnect with only the required capabilities. Local disconnect
 removes credentials; revoke upstream to remove previously granted permissions.
 Real provider consent was not exercised by synthetic regression tests.
+
+## Private runtime files (#449)
+
+Inventory: users/integrations, pending actions, refresh sessions, per-user and
+legacy memory, token migrations, briefs/digests/wrapups, snoozes and alerts are
+private runtime data. All known generated paths are ignored. `.env.*` variants
+are ignored in any directory, retaining `.env.example` and `*.example` templates.
+`server/memory_<id>.json` was the missing runtime pattern and is now covered.
+Synthetic `git check-ignore` tests also prove source and templates remain visible.
+Gitleaks 8.30.1 scanned the available repository history with full redaction:
+nine occurrences across four known synthetic test-fixture files, no real
+credentials detected. No history rewriting or credential rotation was needed.
+Ignore rules do not untrack an already committed file; review `git ls-files`
+before adding new runtime paths. A scanner finding requires private triage and
+rotation if real, not printing its value in an issue or build log.
