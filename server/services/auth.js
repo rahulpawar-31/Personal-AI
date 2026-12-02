@@ -83,9 +83,9 @@ export async function disconnectUser(userId) {
 
 // The Google tokens held for a user (memory first, then encrypted persistence), or
 // null. Read before an account is deleted: its database rows go with it.
-// The local file and the database copy are read separately: a corrupt or
-// unreadable file must not hide the database copy, or deleting the account would
-// leave Google's grant active. `readLocal` / `readStored` exist for tests.
+// Memory and encrypted persistence are read separately so a missing cache
+// cannot hide the stored grant during account deletion. `readLocal` is the
+// legacy injection name retained for regression tests.
 export async function readGoogleTokens(userId, {
   readLocal = () => tokenStore.peek(userId),
   readStored = async () => {

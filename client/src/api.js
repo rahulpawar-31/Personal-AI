@@ -1,7 +1,6 @@
 // client/src/api.js
 // Thin fetch wrapper that attaches the auth token to every request, and the
-// session module: getToken/setToken/clearSession are the only code that
-// owns the in-memory access token. Durable sessions use the HttpOnly cookie.
+// session module owns the in-memory access token. Durable sessions use the HttpOnly cookie.
 const TOKEN_KEY      = 'devos_token';
 const ONBOARDING_KEY = 'devos_onboarding'; // cleared alongside the token — see clearSession()
 let accessToken = null;

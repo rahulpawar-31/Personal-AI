@@ -238,3 +238,34 @@ reversible inbox archive, private VIP preferences, and digest computation withou
 Slack delivery. Sending email, creating/updating/deleting external resources and
 saving long-term memory require approval. A new exception must be explicit in
 `IMMEDIATE_AGENT_INTENTS` and reviewed against these boundaries.
+
+## Security issue verification — 2026-12-02 (#443)
+
+Issues #437–#442 have individual implementation commits, followed by the #443
+verification/dependency commit. Checked against `origin/main` at `4aa8f81` in an
+isolated worktree; the original workspace and its uncommitted work were preserved.
+
+| Check | Result |
+| --- | --- |
+| Root/server/client lockfile audits | Zero advisories after raising the server `qs` override and lockfile from 6.16.0 to 6.17.1 (GHSA-6pq8-jhm2-2vcw, moderate). No forced major upgrades. |
+| Full regression suite | 488 server tests and 132 client tests pass. |
+| Auth smoke test | Pass: unauthenticated route guards, admin denial, two-user integration/memory/action isolation, and no public owner registration. The test server now clears inherited environment credentials. |
+| Client build / design-system lint | Pass. |
+| Secret scan | Gitleaks 8.30.1: no findings in new commits. Source-tree scan reports four synthetic fixtures only: the dummy JWT in startupConfig/telegramNotifier/wrapup tests and smoke-auth's dummy encryption secret. No real credentials detected; reports were fully redacted. Historical commits before this branch were not scanned. |
+| Public HTTPS checks | Frontend returns 200 and an unauthenticated API user request returns 401; both present CSP, nosniff, referrer policy and HSTS over verified HTTPS. |
+| Cookie policy | Regression checks confirm host-only, HttpOnly, Secure on HTTPS, SameSite=Lax, 30-day refresh cookies with a narrow path; deletion uses the same path. |
+| Proxy trust | Existing request-path tests compare hop selection with Express, including the frontend/API chain. No trust setting was changed. |
+| Deployment configuration | Render declares production; its missing-production marker fails closed, as does a Vercel Node host. VPS reload now explicitly sets production. Startup misconfiguration and provisioning tests pass. |
+
+Live header checks were read-only and describe the currently deployed version,
+not a deployment of these changes. Private Render/VPS environment values, actual
+remote database certificates and authenticated provider flows were not inspected.
+Self-hosted databases with private CAs must configure the trusted CA before rollout.
+Existing owner accounts keep working; new installs use the provisioning CLI.
+OAuth links started before the update must be restarted.
+
+Issue #374 remains a live-account verification checklist; sending mail, posting
+LinkedIn content and deleting real accounts were not performed. Issue #415 still
+needs private Render logs or a controlled provider reproduction to confirm the
+cause of Gemini latency. Existing timeout/fallback/cooldown coverage passes; no
+model settings or production provider configuration were changed here.

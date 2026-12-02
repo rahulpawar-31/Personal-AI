@@ -61,6 +61,9 @@ export function createGoogleTokenStore({ persistence, tokensDir, legacyFile }) {
     get(id) { id = key(id); return serial(id, () => load(id)); },
     save(id, tokens, { merge = false, expectedGeneration } = {}) {
       id = key(id);
+      // Reconnecting replaces a grant too: clients holding the previous grant
+      // must not overwrite it when their auto-refresh completes later.
+      if (!merge && expectedGeneration === undefined) generations.set(id, generation(id) + 1);
       return serial(id, async () => {
         if (expectedGeneration !== undefined && generation(id) !== expectedGeneration) return;
         const next = merge ? { ...await load(id), ...tokens } : { ...tokens };

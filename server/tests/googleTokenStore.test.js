@@ -92,3 +92,12 @@ test('disconnect removes both legacy copies without affecting another account', 
   assert.equal(store.isConnected(8), true);
   assert.throws(() => store.get('../other-user'), /Invalid/);
 });
+
+test('a refresh from an older client cannot replace a newly connected grant', async t => {
+  const store = fixture(t).store();
+  await store.save(7, { refresh_token: 'old-grant' });
+  const expectedGeneration = store.generation(7);
+  await store.save(7, { refresh_token: 'new-grant' });
+  await store.save(7, { refresh_token: 'old-grant', access_token: 'late-old-access' }, { merge: true, expectedGeneration });
+  assert.deepEqual(await store.get(7), { refresh_token: 'new-grant' });
+});
