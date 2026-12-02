@@ -1,3 +1,4 @@
+import { googleScopes } from '../lib/googleScopes.js';
 // server/services/auth.js
 // Google OAuth2 — per-user token storage.
 // Primary store: Postgres (via user_integrations) — survives container restarts.
@@ -13,16 +14,6 @@ import { publicOrigin } from '../lib/env.js';
 const __dirname  = path.dirname(fileURLToPath(import.meta.url));
 const TOKENS_DIR = path.join(__dirname, '..', 'tokens');
 const LEGACY_TOKEN_PATH = path.join(__dirname, '..', 'tokens.json');
-
-const SCOPES = [
-  'openid',
-  'email',
-  'profile',
-  'https://www.googleapis.com/auth/gmail.modify',
-  'https://www.googleapis.com/auth/gmail.compose',
-  'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/calendar',
-];
 
 const tokenStore = createGoogleTokenStore({
   tokensDir: TOKENS_DIR, legacyFile: LEGACY_TOKEN_PATH,
@@ -66,7 +57,8 @@ export async function getAuthClient(userId) {
 
 export async function saveTokens(tokens, userId) {
   if (!userId) throw new Error('userId is required to save Google tokens');
-  await tokenStore.save(userId, tokens);
+  const previous = await tokenStore.get(userId);
+  await tokenStore.save(userId, { ...previous, ...tokens });
 }
 
 export async function restoreAllFromDB() {
@@ -130,8 +122,8 @@ export function getConnectedUserIds() {
   return tokenStore.connectedIds();
 }
 
-export function getAuthUrl(baseURLOverride, state = '') {
-  const opts = { access_type: 'offline', scope: SCOPES, prompt: 'consent' };
+export function getAuthUrl(baseURLOverride, state = '', capability = 'signin') {
+  const opts = { access_type: 'offline', scope: googleScopes(capability), prompt: 'consent', include_granted_scopes: true };
   if (state) opts.state = state;
   return createOAuth2Client(baseURLOverride).generateAuthUrl(opts);
 }

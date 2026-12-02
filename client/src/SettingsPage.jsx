@@ -54,10 +54,10 @@ export default function SettingsPage({ user, onLogout, onUserChange, health = {}
     setGoogleEmail(d.email);
   }
 
-  async function handleGoogleConnect() {
+  async function handleGoogleConnect(capability = 'read') {
     setGoogleError(null);
     const out = await startGoogleConnect(() =>
-      apiFetch(googleConnectInitPath(window.location.origin, { fromSettings: true })));
+      apiFetch(googleConnectInitPath(window.location.origin, { fromSettings: true, capability })));
     if (out.url) window.location.href = out.url;
     else setGoogleError(out.message);
   }

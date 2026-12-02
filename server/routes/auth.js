@@ -1,3 +1,4 @@
+import { GOOGLE_CAPABILITIES } from '../lib/googleScopes.js';
 import { linkVerifiedIdentity, recentlyAuthenticated } from '../lib/identityLink.js';
 import { dbLinkVerifiedGoogleIdentity } from '../services/db.js';
 import { refreshSessions } from '../services/refreshSessions.js';
@@ -63,11 +64,13 @@ router.get('/api/health', requireAuth, async (req, res) => {
 
 router.get('/api/auth/google/init', requireAuth, (req, res) => {
   if (!recentlyAuthenticated(req.user.authTime)) return res.status(403).json({ error: 'Sign in again before changing your Google connection' });
+  const capability = req.query.capability ?? 'read';
+  if (typeof capability !== 'string' || !Object.hasOwn(GOOGLE_CAPABILITIES, capability)) return res.status(400).json({ error: 'Unknown Google permission request' });
   const fromSettings = req.query.from === 'settings';
   const origin = resolveRequestOrigin(req) ?? frontendURL();
   const callbackOrigin = publicOrigin() ?? origin;
   const state  = oauthState.issue({ mode: 'connect', uid: req.user.userId, authTime: req.user.authTime, tv: req.account.tokenVersion ?? 0, previousGoogleId: req.account.googleId ?? null, fromSettings, origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
-  res.json({ url: auth.getAuthUrl(callbackOrigin, state) });
+  res.json({ url: auth.getAuthUrl(callbackOrigin, state, capability) });
 });
 
 router.get('/api/auth/google/signin', (req, res) => {
@@ -161,7 +164,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
       }
 
       if (user.isActive === false || user.is_active === false) return res.redirect(`${redirectBase}/?auth_error=google_failed`);
-      await auth.saveTokens(tokens, user.id);
+      // Identity-only sign-in never replaces the separate integration grant.
       const jwtUser = { id: user.id, username: user.username, tokenVersion: userService.tokenVersionOf(user) };
       await userService.setRefreshCookie(res, jwtUser);
       return res.redirect(`${redirectBase}/?google_signed_in=true`);

@@ -20,8 +20,9 @@ export const GOOGLE_CONNECT_MESSAGES = {
 
 const fail = error => ({ error, message: GOOGLE_CONNECT_MESSAGES[error] });
 
-export function googleConnectInitPath(origin, { fromSettings = false } = {}) {
+export function googleConnectInitPath(origin, { fromSettings = false, capability = 'read' } = {}) {
   const params = new URLSearchParams({ origin });
+  if (capability !== 'read') params.set('capability', capability);
   if (fromSettings) params.set('from', 'settings');
   return `/api/auth/google/init?${params}`;
 }

@@ -321,3 +321,23 @@ in `.env.example`. The application requires the explicit access-review flag and
 valid retention declaration; it cannot enforce or inspect the upstream dashboard.
 Previously collected traces are not erased by this change: review/delete them in
 LangSmith and remove old sharing permissions. Payload debugging is unsupported.
+
+## Incremental Google permissions (#448)
+
+Sign-in requests only OpenID/email/profile and never overwrites the integration
+grant. Basic connection adds `gmail.readonly` and
+`calendar.events.owned.readonly` for inbox/triage and primary-calendar reads.
+Settings exposes separate incremental consent for sending (`gmail.send`), drafts
+(`gmail.compose`), archive (`gmail.modify`) and calendar edits
+(`calendar.events.owned`). Google offers no narrower archive scope; compose and
+modify also permit sending, as documented by Google. The application approval
+gate still governs sends. Full-calendar management permission is no longer
+requested. Incremental consent preserves an existing refresh token when Google
+omits it; denied consent leaves saved integration credentials untouched.
+
+Scope references: https://developers.google.com/workspace/gmail/api/auth/scopes
+and https://developers.google.com/workspace/calendar/api/auth. Existing Google
+grants are not automatically narrowed: revoke the app in Google Account security,
+then sign in and reconnect with only the required capabilities. Local disconnect
+removes credentials; revoke upstream to remove previously granted permissions.
+Real provider consent was not exercised by synthetic regression tests.
