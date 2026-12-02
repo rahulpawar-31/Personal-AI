@@ -216,3 +216,25 @@ Concurrent renewals share one request. A logout or new login invalidates in-flig
 refresh responses so an older account cannot replace the new session. Temporary
 refresh failures show retry; an explicit 401 returns to sign-in. Sign-out also
 requests cookie deletion when memory has no token. CSP remains enforced.
+
+## AI external-content boundary (#442)
+
+Both chat engines use `executeAgentAction` for autonomous execution. Protected
+intents queue for human review; unknown intents fail closed until their policy
+is reviewed. The authenticated request supplies user id and credentials. Tool
+arguments cannot select another user, supply approval, or invoke the approval
+endpoint. The agent has no approval tool. Pending rows remain scoped by user,
+and the approval route atomically claims before executing.
+
+Email, GitHub, calendar, task, note, Trello and digest results are marked as
+untrusted external data. Their delimiters are escaped against closing-tag text.
+These prompt labels help reporting; approval and user isolation are enforced
+by code regardless of whether the model follows an injected instruction.
+Synthetic tests invoke the real tool wrappers with malicious content and forged
+identity/approval fields, without network or model calls.
+
+Reviewed immediate exceptions remain: Gmail drafts (ADR-0004), LinkedIn drafts,
+reversible inbox archive, private VIP preferences, and digest computation without
+Slack delivery. Sending email, creating/updating/deleting external resources and
+saving long-term memory require approval. A new exception must be explicit in
+`IMMEDIATE_AGENT_INTENTS` and reviewed against these boundaries.
