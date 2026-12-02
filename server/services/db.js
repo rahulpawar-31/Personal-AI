@@ -54,6 +54,9 @@ export async function initDB() {
       pool = new Pool(databaseConfig());
 
       // ── Users table ───────────────────────────────────────────────────────────
+      await pool.query(`CREATE TABLE IF NOT EXISTS oauth_used_states (
+        nonce TEXT PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL
+      )`);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS users (
           id            SERIAL PRIMARY KEY,
@@ -287,3 +290,18 @@ export async function dbClaimAlert(userId, key, atISO)        { return alertStor
 export async function dbReleaseAlert(userId, key)             { return alertStore.releaseAlert(userId, key); }
 export async function dbCountAlertsSince(userId, sinceISO)    { return alertStore.countSentSince(userId, sinceISO); }
 export async function dbPruneAlertsBefore(cutoffISO)          { return alertStore.pruneSentBefore(cutoffISO); }
+
+// Shared across production replicas. A conflict rejects replay atomically.
+const usedOAuthNonces = new Map();
+export async function dbConsumeOAuthNonce(nonce, expiresAt) {
+  if (pool) {
+    await pool.query('DELETE FROM oauth_used_states WHERE expires_at <= NOW()');
+    const result = await pool.query('INSERT INTO oauth_used_states (nonce, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING nonce', [nonce, expiresAt]);
+    return result.rowCount === 1;
+  }
+  if (isProduction()) throw new Error('OAuth state persistence is unavailable');
+  for (const [key, expiry] of usedOAuthNonces) if (expiry <= Date.now()) usedOAuthNonces.delete(key);
+  if (usedOAuthNonces.has(nonce)) return false;
+  usedOAuthNonces.set(nonce, expiresAt.getTime());
+  return true;
+}

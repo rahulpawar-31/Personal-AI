@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import crypto      from 'crypto';
 import auth        from '../services/auth.js';
 import * as userService from '../services/users.js';
 import * as integrations from '../services/integrations.js';
@@ -11,6 +10,8 @@ import github from '../services/github.js';
 import { publicOrigin, frontendOrigin, isAllowedOrigin } from '../lib/env.js';
 import { trustedGoogleEmail } from '../lib/googleProfile.js';
 import { googleReturnPath, googleCallbackForward } from '../lib/googleReturn.js';
+import { createOAuthState, oauthBrowserNonce, OAUTH_BROWSER_COOKIE } from '../lib/oauthState.js';
+import { dbConsumeOAuthNonce } from '../services/db.js';
 
 const router = Router();
 
@@ -27,35 +28,9 @@ function resolveRequestOrigin(req) {
   return null;
 }
 
-// OAuth CSRF protection without a cookie: the `state` param itself carries a
-// short-lived, HMAC-signed payload (mode/uid/fromSettings/origin/issued-at).
-// A cookie-based nonce has to survive an entire browser round-trip through
-// Google's redirect chain untouched — path/domain/SameSite/Secure/proxy
-// timing all have to line up. Signing the state has no such dependency:
-// whatever Google echoes back in `state` is exactly what we signed.
-const STATE_TTL_MS = 10 * 60 * 1000;
-
-function signState(payload) {
-  const body = Buffer.from(JSON.stringify({ ...payload, t: Date.now() })).toString('base64url');
-  const sig  = crypto.createHmac('sha256', userService.getJwtSecret()).update(body).digest('base64url');
-  return `${body}.${sig}`;
-}
-
-function verifyState(stateStr) {
-  const [body, sig] = String(stateStr ?? '').split('.');
-  if (!body || !sig) return null;
-  const expected = crypto.createHmac('sha256', userService.getJwtSecret()).update(body).digest('base64url');
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expected);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString());
-    if (typeof payload.t !== 'number' || Date.now() - payload.t > STATE_TTL_MS) return null;
-    return payload;
-  } catch {
-    return null;
-  }
-}
+// The signed state binds an unpredictable browser cookie to one database-backed
+// nonce. Only the final browser-origin callback consumes it, after proxy forwarding.
+const oauthState = createOAuthState({ secret: userService.getJwtSecret, consumeNonce: dbConsumeOAuthNonce });
 
 // ─── Health ───────────────────────────────────────────────────────────────────
 
@@ -87,21 +62,19 @@ router.get('/api/auth/google/init', requireAuth, (req, res) => {
   const fromSettings = req.query.from === 'settings';
   const origin = resolveRequestOrigin(req) ?? frontendURL();
   const callbackOrigin = publicOrigin() ?? origin;
-  const state  = signState({ mode: 'connect', uid: req.user.userId, fromSettings, origin, callbackOrigin });
+  const state  = oauthState.issue({ mode: 'connect', uid: req.user.userId, fromSettings, origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
   res.json({ url: auth.getAuthUrl(callbackOrigin, state) });
 });
 
 router.get('/api/auth/google/signin', (req, res) => {
   const origin = resolveRequestOrigin(req) ?? frontendURL();
   const callbackOrigin = publicOrigin() ?? origin;
-  const state  = signState({ mode: 'signin', origin, callbackOrigin });
+  const state  = oauthState.issue({ mode: 'signin', origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
   res.redirect(auth.getAuthUrl(callbackOrigin, state));
 });
 
 router.get('/api/auth/google/callback', async (req, res) => {
-  // CSRF/tamper check + everything we need about the initiating request all
-  // come from this one signature verification — no cookie involved.
-  const state = verifyState(req.query.state);
+  const state = oauthState.verify(req.query.state);
 
   // Re-validate the origin (defense in depth; the signature above is the
   // real CSRF guard) so a state that somehow verified with an untrusted
@@ -116,15 +89,22 @@ router.get('/api/auth/google/callback', async (req, res) => {
     return res.redirect(`${redirectBase}/?auth_error=google_failed&detail=invalid_state`);
   }
 
-  if (req.query.error) return res.redirect(`${redirectBase}/?auth_error=google_failed`);
-
   const forward = googleCallbackForward({
     origin: redirectBase, callbackOrigin, forwarded: state.forwarded,
-    code: req.query.code, state: signState({ ...state, forwarded: true }),
+    code: req.query.code, state: oauthState.forward(state),
   });
-  if (forward) return res.redirect(forward);
+  if (forward) {
+    const target = new URL(forward);
+    if (typeof req.query.error === 'string') target.searchParams.set('error', 'access_denied');
+    return res.redirect(target.href);
+  }
 
   try {
+    const consumed = await oauthState.consume(req.query.state, req.cookies?.[OAUTH_BROWSER_COOKIE]);
+    if (!consumed) return res.redirect(`${redirectBase}/?auth_error=google_failed&detail=invalid_state`);
+    if (req.query.error || typeof req.query.code !== 'string' || !req.query.code) {
+      return res.redirect(`${redirectBase}/?auth_error=google_failed`);
+    }
     const client     = auth.createOAuth2Client(callbackOrigin);
     const { tokens } = await client.getToken(req.query.code);
 
@@ -191,7 +171,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
     await auth.saveTokens(tokens, userId);
     res.redirect(`${redirectBase}${googleReturnPath({ fromSettings: state.fromSettings })}`);
   } catch (err) {
-    console.error('[auth/google/callback] FULL ERROR:', err);
+    console.error('[auth/google/callback] OAuth exchange failed');
     // A fixed code, never err.message: the redirect URL is visible in the
     // browser and is rendered as text on the sign-in page, so raw error text
     // would leak internals and let a crafted link show arbitrary wording.

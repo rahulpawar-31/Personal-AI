@@ -187,3 +187,20 @@ secret store. Do not include `server/tokens/` or `server/tokens.json` in new bac
 Existing backups may still hold plaintext credentials: remove them according to
 your retention policy, and revoke/reconnect Google if those backups were exposed.
 Encryption does not remove credentials from an older backup automatically.
+
+## OAuth state lifecycle (#440)
+
+Each authorization request carries a signed random nonce, its original ten-minute
+expiry and a hash of an HttpOnly, SameSite=Lax browser cookie. Connect requests
+also bind the authenticated user id. The final callback must present that cookie
+before any token exchange. Production consumes the nonce with an atomic unique
+insert in `oauth_used_states`, shared by replicas; development uses memory.
+Expired consumption records are pruned. A failed exchange consumes state too:
+start a fresh flow to retry.
+
+For a frontend proxy, initiation must use the frontend's `/api/auth/google/*`
+path so the browser cookie belongs to that host. Google's API callback verifies
+the signature and trusted origins, then forwards to the frontend proxy without
+consuming state. The final hop checks the cookie and consumes the same nonce;
+forwarding never extends expiry. Previously issued OAuth links must be restarted
+after deployment. Callback errors are logged without raw provider error objects.
