@@ -23,6 +23,7 @@
     "express-rate-limit": "^8.5.2",
     "googleapis": "^140.0.0",
     "jsonwebtoken": "^9.0.2",
+    "langsmith": "^0.7.3",
     "langchain": "^1.4.2",
     "node-cron": "^3.0.3",
     "openai": "^6.49.0",

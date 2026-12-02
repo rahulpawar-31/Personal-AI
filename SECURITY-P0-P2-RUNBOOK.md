@@ -307,3 +307,17 @@ on email-only matching must first sign in with their password, then connect
 Google. Unverified free-text email changes are disabled; Settings directs the
 user to verified Google connection. Existing contact emails are not retroactively
 trusted for authentication. No automatic merges or reassignment are performed.
+
+## Private AI tracing (#447)
+
+Automatic LangSmith/LangChain payload tracing is forced off, including legacy
+flags. A key alone enables nothing. Optional metadata-only callbacks export only
+operation ids, fixed names, timing and success/failure; prompts, messages, tool
+arguments/results, user ids and raw provider errors never enter the exporter.
+Exports fail without affecting provider responses. Before opting in, create a
+private LangSmith project, restrict access to named operators, configure upstream
+retention to 1–7 days and confirm those choices with the `DEVOS_TRACING_*` settings
+in `.env.example`. The application requires the explicit access-review flag and
+valid retention declaration; it cannot enforce or inspect the upstream dashboard.
+Previously collected traces are not erased by this change: review/delete them in
+LangSmith and remove old sharing permissions. Payload debugging is unsupported.

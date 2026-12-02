@@ -1,40 +1,42 @@
-// server/services/tracing.js
-// LangSmith tracing setup. Imported FIRST in index.js so the env vars are
-// normalized before any LangChain module loads.
-//
-// Turn it on by adding ONE line to .env:
-//     LANGSMITH_API_KEY=lsv2_...   (get it at https://smith.langchain.com → Settings → API Keys)
-// Everything else (tracing flag, project name, endpoint) is defaulted here.
-// Once set, every LangChain call — chat models, classify, the agent — is traced
-// automatically with zero extra code. Remove the key to turn it off.
+// Disable SDK payload tracing even when a legacy key/flag is present. The only
+// supported exporter is an explicit metadata-only callback below.
+for (const key of ['LANGSMITH_TRACING', 'LANGCHAIN_TRACING', 'LANGCHAIN_TRACING_V2']) process.env[key] = 'false';
+for (const key of ['LANGSMITH_HIDE_INPUTS','LANGSMITH_HIDE_OUTPUTS','LANGCHAIN_HIDE_INPUTS','LANGCHAIN_HIDE_OUTPUTS']) process.env[key] = 'true';
 
-const apiKey = process.env.LANGSMITH_API_KEY || process.env.LANGCHAIN_API_KEY || null;
-
-if (apiKey) {
-  const project  = process.env.LANGSMITH_PROJECT  || process.env.LANGCHAIN_PROJECT  || 'devos';
-  const endpoint = process.env.LANGSMITH_ENDPOINT || 'https://api.smith.langchain.com';
-
-  // Set both the new (LANGSMITH_*) and legacy (LANGCHAIN_*) names so the SDK
-  // picks it up regardless of version.
-  process.env.LANGSMITH_API_KEY    = apiKey;
-  process.env.LANGCHAIN_API_KEY    = apiKey;
-  process.env.LANGSMITH_TRACING    = 'true';
-  process.env.LANGCHAIN_TRACING_V2 = 'true';
-  process.env.LANGSMITH_PROJECT    = project;
-  process.env.LANGCHAIN_PROJECT    = project;
-  process.env.LANGSMITH_ENDPOINT   = endpoint;
-
-  console.log(`[tracing] LangSmith ENABLED → project "${project}"`);
-} else {
-  console.log('[tracing] LangSmith disabled (set LANGSMITH_API_KEY in .env to enable)');
+export function tracingConfig(env = process.env) {
+  const retention = Number(env.DEVOS_TRACING_RETENTION_DAYS);
+  const apiKey = env.LANGSMITH_API_KEY || env.LANGCHAIN_API_KEY;
+  const enabled = env.DEVOS_TRACING_ENABLED === 'true' && Boolean(apiKey)
+    && env.DEVOS_TRACING_ACCESS_REVIEWED === 'true' && Number.isInteger(retention) && retention >= 1 && retention <= 7;
+  return { enabled, apiKey, retentionDays: enabled ? retention : null, project: env.LANGSMITH_PROJECT || 'devos-private-metadata' };
 }
 
-export function tracingStatus() {
+export function createMetadataTracer({ emit, now = Date.now }) {
+  const starts = new Map();
+  async function finish(runId, failed) {
+    const start = starts.get(runId);
+    if (start === undefined) return;
+    starts.delete(runId);
+    try {
+      await emit({ id: runId, name: 'devos-model', run_type: 'llm', start_time: start, end_time: now(),
+        inputs: {}, outputs: {}, ...(failed ? { error: 'provider_failure' } : {}), tags: ['devos', 'metadata-only'] });
+    } catch { console.warn('[tracing] Metadata export unavailable'); }
+  }
   return {
-    enabled: Boolean(process.env.LANGSMITH_API_KEY || process.env.LANGCHAIN_API_KEY) &&
-             (process.env.LANGSMITH_TRACING === 'true' || process.env.LANGCHAIN_TRACING_V2 === 'true'),
-    project: process.env.LANGSMITH_PROJECT || process.env.LANGCHAIN_PROJECT || null,
+    name: 'devos-private-metadata',
+    handleLLMStart(_model, _prompts, runId) { starts.set(runId, now()); },
+    handleChatModelStart(_model, _messages, runId) { starts.set(runId, now()); },
+    handleLLMEnd(_output, runId) { return finish(runId, false); },
+    handleLLMError(_error, runId) { return finish(runId, true); },
   };
 }
-
+const config = tracingConfig();
+let client;
+export const tracingCallbacks = config.enabled ? [createMetadataTracer({ emit: async run => {
+  const { Client } = await import('langsmith');
+  client ??= new Client({ apiKey: config.apiKey, hideInputs: true, hideOutputs: true, timeout_ms: 1000 });
+  await client.createRun({ ...run, project_name: config.project });
+} })] : [];
+console.log(`[tracing] Metadata export ${config.enabled ? 'enabled' : 'disabled'}; payload tracing disabled`);
+export function tracingStatus() { return { enabled: config.enabled, project: config.enabled ? config.project : null, payloads: false }; }
 export default { tracingStatus };

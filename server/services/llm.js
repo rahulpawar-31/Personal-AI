@@ -1,3 +1,4 @@
+import { tracingCallbacks } from './tracing.js';
 // server/services/llm.js
 // LangChain-powered LLM router.
 //   Gemini (large context)  → @langchain/google-genai
@@ -139,7 +140,7 @@ export async function call(messages, options = {}) {
   // A reply that is empty, or (for json) not parseable, is a failed attempt like any
   // other, so the next provider gets a go instead of the caller getting nothing.
   return runWithFallback(candidates, async (model, _candidate, { signal } = {}) => {
-    const res = await model.invoke(lcMessages, { runName: `llm:${taskType}`, tags: ['devos', taskType], signal });
+    const res = await model.invoke(lcMessages, { callbacks: tracingCallbacks, runName: `llm:${taskType}`, tags: ['devos', taskType], signal });
     if (isEmptyReply(res?.content)) throw emptyReplyError();
     const out = textOf(res.content);
     return json ? parseJSON(out, taskType) : out;
@@ -211,7 +212,7 @@ export async function* streamTokens(messages, options = {}) {
   const lcMessages = toLC(messages);
 
   async function* textChunks(model, _candidate, { signal } = {}) {
-    const stream = await model.stream(lcMessages, { runName: `llm:${taskType}`, tags: ['devos', taskType], signal });
+    const stream = await model.stream(lcMessages, { callbacks: tracingCallbacks, runName: `llm:${taskType}`, tags: ['devos', taskType], signal });
     for await (const chunk of stream) {
       const t = chunk?.content;
       if (typeof t === 'string' && t) yield t;

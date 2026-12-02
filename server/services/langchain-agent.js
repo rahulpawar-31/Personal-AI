@@ -1,3 +1,4 @@
+import { tracingCallbacks } from './tracing.js';
 // server/services/langchain-agent.js
 // Parallel LangChain agent path (Steps 3–5 of the migration).
 //   Step 3 — every action is a LangChain `tool` (Zod-typed) that delegates to
@@ -188,7 +189,7 @@ async function buildContext(history, userId, model, signal) {
       new HumanMessage(
         `Summarise the following conversation in 2–3 sentences, preserving key facts, decisions, and user preferences. Be concise:\n\n${block}`
       ),
-    ], { signal });
+    ], { signal, callbacks: tracingCallbacks });
     summary = typeof res.content === 'string' ? res.content : prevSummary;
     rollingMemory.set(String(userId), summary);
   } catch {
@@ -225,7 +226,7 @@ export async function runAgent({ message, history = [], creds = {}, userId, exec
 
     const result    = await agent.invoke(
       { messages },
-      { runName: 'devos-agent', tags: ['devos', 'agent'], metadata: { userId: String(userId ?? 'anon') }, signal }
+      { callbacks: tracingCallbacks, runName: 'devos-agent', tags: ['devos', 'agent'], signal }
     );
     const msgs = result.messages ?? [];
     const last = msgs[msgs.length - 1];
