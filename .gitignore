@@ -20,3 +20,5 @@ server/digests.json
 server/snoozes.json
 server/wrapups.json
 server/alerts.json
+
+server/refresh_sessions.json

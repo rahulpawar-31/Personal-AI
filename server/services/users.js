@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { dbCreateUser, dbFindByUsername, dbFindById, dbUpdateEmail, dbUpdateRole, dbUpdatePasswordHash, dbDeleteUser, dbBumpTokenVersion, dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser } from './db.js';
 import { isHttps, isProduction } from '../lib/env.js';
+import { refreshSessions } from './refreshSessions.js';
 import { isValidRole } from '../lib/roles.js';
 
 export { dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser };
@@ -135,13 +136,11 @@ export function verifyAccessToken(token) {
 }
 
 // Set the httpOnly refresh cookie on a response.
-export function setRefreshCookie(res, user) {
-  res.cookie('refresh_token', signRefreshToken(user), {
-    httpOnly:  true,
-    sameSite:  'lax',
-    secure:    isHttps(),
-    maxAge:    30 * 24 * 60 * 60 * 1000, // 30 days in ms
-    path:      '/api/auth/refresh',
+export async function setRefreshCookie(res, user, rotated = null) {
+  const session = rotated ?? await refreshSessions.issue(user.id, tokenVersionOf(user));
+  res.cookie('refresh_token', session.token, {
+    httpOnly: true, sameSite: 'lax', secure: isHttps(),
+    maxAge: Math.max(0, session.expiresAt - Date.now()), path: '/api/auth/refresh',
   });
 }
 

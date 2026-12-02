@@ -1,3 +1,4 @@
+import { refreshSessions } from '../services/refreshSessions.js';
 import { Router } from 'express';
 import auth        from '../services/auth.js';
 import * as userService from '../services/users.js';
@@ -159,7 +160,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
       if (user.isActive === false || user.is_active === false) return res.redirect(`${redirectBase}/?auth_error=google_failed`);
       await auth.saveTokens(tokens, user.id);
       const jwtUser = { id: user.id, username: user.username, tokenVersion: userService.tokenVersionOf(user) };
-      userService.setRefreshCookie(res, jwtUser);
+      await userService.setRefreshCookie(res, jwtUser);
       return res.redirect(`${redirectBase}/?google_signed_in=true`);
     }
 
@@ -213,7 +214,7 @@ router.post('/api/auth/signup', authLimiter, async (req, res) => {
     const { username, password, email } = req.body;
     const user  = await userService.createUser(username, password, email);
     const token = userService.signToken(user);
-    userService.setRefreshCookie(res, user);
+    await userService.setRefreshCookie(res, user);
     res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role ?? null } });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -225,7 +226,7 @@ router.post('/api/auth/login', authLimiter, loginAccountLimiter, async (req, res
     const { username, password } = req.body;
     const user  = await userService.loginUser(username, password);
     const token = userService.signToken(user);
-    userService.setRefreshCookie(res, user);
+    await userService.setRefreshCookie(res, user);
     res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role ?? null } });
   } catch (err) {
     // Only a real credential failure is a 401 (and counts against the account's
@@ -241,43 +242,30 @@ router.post('/api/auth/login', authLimiter, loginAccountLimiter, async (req, res
 // The httpOnly refresh cookie is sent automatically by the browser.
 router.post('/api/auth/refresh', authLimiter, async (req, res) => {
   const rt = req.cookies?.refresh_token;
-  if (!rt) return res.status(401).json({ error: 'No refresh token' });
-  let payload;
   try {
-    payload = userService.verifyToken(rt);
-    if (payload.type !== 'refresh') return res.status(401).json({ error: 'Invalid token type' });
+    const session = await refreshSessions.find(rt);
+    if (!session) {
+      userService.clearRefreshCookie(res);
+      return res.status(401).json({ error: 'Session ended — please sign in again' });
+    }
+    const account = await userService.getUserById(session.userId);
+    if (!account || account.isActive === false || userService.tokenVersionOf(account) !== session.version) {
+      userService.clearRefreshCookie(res);
+      return res.status(401).json({ error: 'Session ended — please sign in again' });
+    }
+    const rotated = await refreshSessions.rotate(rt);
+    if (rotated.status === 'concurrent') return res.status(409).json({ error: 'Session refresh in progress — retry shortly' });
+    if (rotated.status !== 'ok') {
+      if (rotated.status === 'reused') await userService.endSessions(account.id);
+      userService.clearRefreshCookie(res);
+      return res.status(401).json({ error: 'Session ended — please sign in again' });
+    }
+    const user = { id: account.id, username: account.username, tokenVersion: userService.tokenVersionOf(account) };
+    await userService.setRefreshCookie(res, user, rotated);
+    res.json({ token: userService.signToken(user) });
   } catch {
-    userService.clearRefreshCookie(res);
-    return res.status(401).json({ error: 'Refresh token expired — please log in again' });
+    res.status(503).json({ error: 'Session refresh temporarily unavailable' });
   }
-
-  // The cookie outlives the account: a deleted or deactivated user must not
-  // be able to mint new access tokens for the rest of its 30 days.
-  let account;
-  try {
-    account = await userService.getUserById(payload.userId);
-  } catch (err) {
-    // A failed lookup says nothing about the account. Keep the cookie so the
-    // user isn't signed out by a database blip; the client retries later.
-    console.error('[auth/refresh] account lookup failed:', err.message);
-    return res.status(503).json({ error: 'Temporarily unavailable — please try again' });
-  }
-  if (!account || account.isActive === false) {
-    userService.clearRefreshCookie(res);
-    return res.status(401).json({ error: 'Refresh token expired — please log in again' });
-  }
-
-  // Logout and a password change raise the account's number, which ends the
-  // sessions that were signed in before.
-  if (!userService.refreshTokenIsCurrent(payload, account)) {
-    userService.clearRefreshCookie(res);
-    return res.status(401).json({ error: 'Session ended — please log in again' });
-  }
-
-  const user  = { id: account.id, username: account.username, tokenVersion: account.tokenVersion };
-  const token = userService.signToken(user);
-  userService.setRefreshCookie(res, user); // rotate the cookie
-  res.json({ token });
 });
 
 // Ends the session on the server as well as in the browser. The refresh cookie

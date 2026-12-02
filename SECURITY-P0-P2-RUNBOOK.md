@@ -279,3 +279,16 @@ handler. Logout and password changes bump the same version for both access and
 refresh credentials. Legacy access tokens without a version are rejected and
 must be refreshed or signed in again. No authentication-state cache delays
 revocation. This adds one account lookup to each authenticated request.
+
+## Refresh credential rotation (#445)
+
+Refresh cookies now hold opaque random credentials. Only their SHA-256 hashes
+are persisted in `refresh_sessions`, scoped to an account/version and a family
+whose absolute lifetime is 30 days. Each refresh atomically consumes the old
+record and creates one successor without extending that lifetime. Concurrent
+refreshes have one winner; a duplicate within five seconds receives 409 with no
+cookie deletion or successor disclosure. Later reuse ends all account sessions.
+Logout/password changes revoke the account version; expired rows are pruned.
+Datastore failure returns 503 and never falls back to stateless refresh. Old JWT
+refresh cookies must sign in again after deployment. The JSON development adapter
+uses mode 0600; production uses Postgres. No raw refresh credential enters storage.

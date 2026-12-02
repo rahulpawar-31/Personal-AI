@@ -44,7 +44,7 @@ router.put('/api/users/me/password', requireAuth, accountLimiter, async (req, re
   try {
     const updated = await userService.updatePassword(req.user.userId, req.body.currentPassword, req.body.newPassword);
     // Other sessions just ended; give this one a fresh cookie so it stays signed in.
-    userService.setRefreshCookie(res, updated);
+    await userService.setRefreshCookie(res, updated);
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: err.message });
