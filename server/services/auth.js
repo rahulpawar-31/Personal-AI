@@ -56,10 +56,12 @@ export async function getAuthClient(userId) {
   return client;
 }
 
-export async function saveTokens(tokens, userId) {
+export async function saveTokens(tokens, userId, { replace = false, store = tokenStore } = {}) {
   if (!userId) throw new Error('userId is required to save Google tokens');
-  const previous = await tokenStore.get(userId);
-  await tokenStore.save(userId, { ...previous, ...tokens });
+  // Incremental consent can omit the refresh token for the same identity.
+  // A different (or previously unbound) identity must start with its own grant.
+  const previous = replace ? null : await store.get(userId);
+  await store.save(userId, { ...previous, ...tokens });
 }
 
 export async function restoreAllFromDB() {

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createGoogleTokenStore } from '../services/stores/googleTokenStore.js';
 import { createCipher } from '../services/encryption.js';
+import { saveTokens } from '../services/auth.js';
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(tmpdir(), 'devos-google-store-'));
@@ -100,4 +101,22 @@ test('a refresh from an older client cannot replace a newly connected grant', as
   await store.save(7, { refresh_token: 'new-grant' });
   await store.save(7, { refresh_token: 'old-grant', access_token: 'late-old-access' }, { merge: true, expectedGeneration });
   assert.deepEqual(await store.get(7), { refresh_token: 'new-grant' });
+});
+
+test('incremental consent for the same identity preserves its refresh credential', async t => {
+  const store = fixture(t).store();
+  await store.save(7, { refresh_token: 'same-identity-refresh', access_token: 'old-access' });
+  await saveTokens({ access_token: 'new-access' }, 7, { store });
+  assert.deepEqual(await store.get(7), { refresh_token: 'same-identity-refresh', access_token: 'new-access' });
+});
+
+test('replacing a Google identity discards its old refresh credential and stale refreshes', async t => {
+  const f = fixture(t);
+  const store = f.store();
+  await store.save(7, { refresh_token: 'old-identity-refresh', access_token: 'old-access', scope: 'old-scope' });
+  const expectedGeneration = store.generation(7);
+  await saveTokens({ access_token: 'different-identity-access' }, 7, { replace: true, store });
+  await store.save(7, { access_token: 'late-old-access', refresh_token: 'old-identity-refresh' }, { merge: true, expectedGeneration });
+  assert.deepEqual(await store.get(7), { access_token: 'different-identity-access' });
+  assert.deepEqual(await f.store().get(7), { access_token: 'different-identity-access' });
 });

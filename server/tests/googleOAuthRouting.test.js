@@ -7,7 +7,7 @@ import { google } from 'googleapis';
 import auth from '../services/auth.js';
 import router from '../routes/auth.js';
 import { dbCreateGoogleUser, dbDeleteUser } from '../services/db.js';
-import { verifyToken } from '../services/users.js';
+import { signToken, verifyToken } from '../services/users.js';
 
 const FRONTEND = 'https://personal-ai-blue.vercel.app';
 const API = 'https://personal-ai-f2f9.onrender.com';
@@ -27,14 +27,15 @@ async function setup(t, { googleId } = {}) {
     return url.href;
   });
   const exchanges = [];
+  const grants = [];
   t.mock.method(auth, 'createOAuth2Client', origin => ({ setCredentials() {}, getToken: async code => {
     exchanges.push({ origin, code });
     if (googleId) return { tokens: { access_token: 'test-only-google-access-token' } };
     throw new Error('test stops before any real Google or account operation');
   } }));
   if (googleId) {
-    t.mock.method(auth, 'saveTokens', async () => {});
-    t.mock.method(google, 'oauth2', () => ({ userinfo: { get: async () => ({ data: { id: googleId } }) } }));
+    t.mock.method(auth, 'saveTokens', async (...args) => { grants.push(args); });
+    t.mock.method(google, 'oauth2', () => ({ userinfo: { get: async () => ({ data: { id: googleId, email: `${googleId}@example.test`, verified_email: true } }) } }));
   }
   const app = express(); app.use(cookieParser()); app.use(router);
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -48,7 +49,13 @@ async function setup(t, { googleId } = {}) {
     browserCookie = response.headers.get('set-cookie').split(';')[0];
     return new URL(response.headers.get('location'));
   };
-  return { request, start, exchanges };
+  const connect = async token => {
+    const response = await request(`/api/auth/google/init?origin=${encodeURIComponent(API)}`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+    browserCookie = response.headers.get('set-cookie').split(';')[0];
+    return new URL((await response.json()).url);
+  };
+  return { request, start, connect, exchanges, grants };
 }
 
 test('Google keeps its registered API callback while the browser returns and completes through Vercel', async t => {
@@ -140,3 +147,23 @@ test('same-origin sign-in exchanges directly and cancelled consent returns safel
   assert.equal(new URL(cancelled.headers.get('location')).origin, FRONTEND);
   assert.equal(exchanges.length, 1, 'cancelled consent does not attempt a token exchange');
 });
+
+for (const [name, previousId, replace] of [
+  ['the same identity', 'current', false],
+  ['a different identity', 'different', true],
+  ['an unbound legacy identity', null, true],
+]) {
+  test(`Google connection replaces credentials for ${name} only when required`, async t => {
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const googleId = `connect-${suffix}`;
+    const account = await dbCreateGoogleUser({ username: `connect_${suffix}`, email: `old-${suffix}@example.test`,
+      googleId: previousId === 'current' ? googleId : previousId === null ? null : `old-${suffix}` });
+    t.after(() => dbDeleteUser(account.id));
+    const { connect, request, grants } = await setup(t, { googleId });
+    const url = await connect(signToken(account));
+    const result = await request(`/api/auth/google/callback?${new URLSearchParams({ state: url.searchParams.get('state'), code: 'synthetic-connect-code' })}`);
+    assert.equal(result.status, 302);
+    assert.doesNotMatch(result.headers.get('location'), /auth_error/);
+    assert.deepEqual(grants, [[{ access_token: 'test-only-google-access-token' }, account.id, { replace }]]);
+  });
+}

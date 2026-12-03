@@ -191,7 +191,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
     const { google: googleapis } = await import('googleapis');
     const profile = await googleapis.oauth2({ version: 'v2', auth: client }).userinfo.get();
     await linkVerifiedIdentity({ userId, profile: profile.data, authTime: state.authTime, expectedGoogleId: state.previousGoogleId }, { linkVerifiedGoogleIdentity: dbLinkVerifiedGoogleIdentity });
-    await auth.saveTokens(tokens, userId);
+    await auth.saveTokens(tokens, userId, { replace: account.googleId !== profile.data.id });
     res.redirect(`${redirectBase}${googleReturnPath({ fromSettings: state.fromSettings })}`);
   } catch (err) {
     logger.error('routes/auth:187', '[auth/google/callback] OAuth exchange failed');

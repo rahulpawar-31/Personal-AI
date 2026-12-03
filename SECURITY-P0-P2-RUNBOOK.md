@@ -459,3 +459,14 @@ reviewed draft-only/reversible exceptions from ADR-0004 are unchanged.
 Verification adds 13 regressions (524 server tests and 133 client tests total),
 plus isolated auth smoke, production build and design-system checks. No real
 email, issue, message or provider model call was made by these regressions.
+
+## Merge review: Google account replacement
+
+Connecting a different Google identity now replaces the entire integration grant.
+It cannot inherit an old account's refresh token or scope when Google omits those
+fields. Reconsent for the same verified identity still preserves its existing
+refresh token. A legacy connection without a bound Google identity also starts
+with fresh credentials. Old clients remain unable to overwrite the new grant.
+Five additional regressions exercise the actual OAuth callback for same, changed
+and unbound identities, plus encrypted persistence and stale refresh rejection.
+The full suite passes with 529 server tests and 133 client tests.
