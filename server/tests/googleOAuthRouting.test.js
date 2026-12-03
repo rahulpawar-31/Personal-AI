@@ -167,3 +167,26 @@ for (const [name, previousId, replace] of [
     assert.deepEqual(grants, [[{ access_token: 'test-only-google-access-token' }, account.id, { replace }]]);
   });
 }
+
+for (const [name, configured, render, expected] of [
+  ['Render commit metadata', undefined, 'a'.repeat(40), 'a'.repeat(40)],
+  ['an explicit VPS revision ahead of Render metadata', 'b'.repeat(40), 'a'.repeat(40), 'b'.repeat(40)],
+  ['invalid revision metadata without exposing it', 'synthetic-private-setting', 'a'.repeat(40), null],
+]) {
+  test(`public readiness reports ${name}`, async t => {
+    const values = { DEVOS_REVISION: configured, RENDER_GIT_COMMIT: render };
+    const saved = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    t.after(() => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    });
+    const { request } = await setup(t);
+    const response = await request('/api/ready');
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, revision: expected });
+  });
+}
