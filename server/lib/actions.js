@@ -400,7 +400,7 @@ export async function executeAction(intent, params, originalMessage = '', creds 
         labels = [];
       }
       const userContext = extractIssueBody(originalMessage, params.title);
-      const body = await llm.generate(
+      const body = params.body ?? await llm.generate(
         `Write a detailed GitHub issue body in markdown for the issue titled: "${params.title}"\n\nUser context: ${userContext}\n\n` +
         `Structure it with these sections (use only the ones that apply):\n` +
         `## Summary\n## Goals\n## Suggested approach\n## Tests\n## Considerations\n\n` +

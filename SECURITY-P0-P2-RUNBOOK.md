@@ -432,3 +432,30 @@ Final identity-store review also verifies that concurrent development Google
 account creation cannot duplicate a Google id or normalized email, matching the
 production identity uniqueness boundary. This additional targeted regression
 passes (511 server tests in total after inclusion).
+
+## Additional #442 acceptance coverage
+
+Action approvals now validate the stored parameters plus human edits against a
+strict schema for every protected intent before claiming the action or loading
+credentials. Unsupported actions, unknown edit fields, identity/credential
+injection, malformed edit containers, invalid email headers, targets/dates and
+out-of-range values return 400 and leave the action pending. Valid classic null
+placeholders are ignored. Invalid old requests can be corrected through the edit
+API or rejected and recreated. The atomic pending-to-processing transition still
+allows only one execution under simultaneous approval; cross-user requests cannot
+list, approve or reject another account's row. Credential lookup failures are
+finalized as an error without exposing raw provider text. Explicitly reviewed
+GitHub issue bodies are used unchanged instead of regenerated after approval.
+
+Persisted memory is now escaped untrusted reference data in both chat engines,
+not appended to their system prompts. Classic history cannot introduce a system
+role. Synthetic tests exercise the real classic route and agent execution/tool
+wrappers with poisoned memory and external content, including a simulated model
+that follows the injected request; the write still queues for the authenticated
+account and no send/approval tool runs. These tests enforce code boundaries,
+not a claim that a language model always ignores malicious wording. Existing
+reviewed draft-only/reversible exceptions from ADR-0004 are unchanged.
+
+Verification adds 13 regressions (524 server tests and 133 client tests total),
+plus isolated auth smoke, production build and design-system checks. No real
+email, issue, message or provider model call was made by these regressions.
