@@ -387,3 +387,15 @@ Use the existing Admin re-encryption flow, confirm no old values remain, then
 remove the previous secret. Simply replacing the current secret without keeping
 the old one makes existing credentials unreadable. Back up encrypted data and
 store secrets separately before changing them.
+
+## CI supply-chain controls (#452)
+
+Checkout and setup-node now use full commit SHAs verified against their official
+v4 refs through GitHub's Git API on 2026-12-03. The SSH action was already pinned.
+CI retains contents:read permissions and disables checkout credential persistence.
+Dependabot opens weekly reviewed update PRs for GitHub Actions and each of the
+three npm lockfile directories, grouping only minor/patch npm updates. There is
+no automatic merge. Review upstream release/commit provenance before accepting
+SHA bumps, then require the existing build, audits, auth smoke and regression
+checks. Pinning prevents a moved tag from silently changing executed code; it
+still requires prompt reviewed security updates.
