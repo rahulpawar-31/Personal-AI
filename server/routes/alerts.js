@@ -1,6 +1,6 @@
 import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth as defaultRequireAuth } from '../middleware/auth.js';
 import { dbGetAlertPrefs, dbSaveAlertPrefs, dbUnlinkTelegram } from '../services/db.js';
 import * as memory from '../services/memory.js';
 import { getUserCreds } from '../lib/creds.js';
@@ -9,6 +9,7 @@ import telegram from '../services/telegram.js';
 import { startLink, completeLink } from '../lib/alerts.js';
 import { validateAlertSettings, validateVipEmail } from '../lib/alertSettings.js';
 
+export function createAlertsRouter({ requireAuth = defaultRequireAuth } = {}) {
 const router = Router();
 
 // What the Settings section shows: the two switches, whether the channel is
@@ -131,4 +132,6 @@ router.post('/api/telegram/webhook', async (req, res) => {
   }
 });
 
-export default router;
+return router;
+}
+export default createAlertsRouter();

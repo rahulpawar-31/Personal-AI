@@ -117,7 +117,16 @@ test('the forwarded sign-in issues a host-only refresh cookie that can restore t
   assert.doesNotMatch(cookie, /Domain=/i, 'the frontend response sets its own host-only cookie');
   const refreshed = await request('/api/auth/refresh', { method: 'POST', headers: { Cookie: cookie.split(';')[0] } });
   assert.equal(refreshed.status, 200);
-  assert.equal(verifyToken((await refreshed.json()).token).userId, account.id);
+  const access = (await refreshed.json()).token;
+  assert.equal(verifyToken(access).userId, account.id);
+  const duplicate = await request('/api/auth/refresh', { method: 'POST', headers: { Cookie: cookie.split(';')[0] } });
+  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.headers.get('set-cookie'), null, 'a concurrent loser must not erase the winner cookie');
+  const nextCookie = refreshed.headers.get('set-cookie').split(';')[0];
+  const logout = await request('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${access}` } });
+  assert.equal((await logout.json()).revoked, true);
+  assert.equal((await request('/api/users/me', { headers: { Authorization: `Bearer ${access}` } })).status, 401);
+  assert.equal((await request('/api/auth/refresh', { method: 'POST', headers: { Cookie: nextCookie } })).status, 401);
 });
 
 test('same-origin sign-in exchanges directly and cancelled consent returns safely to the frontend', async t => {

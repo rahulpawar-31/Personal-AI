@@ -408,3 +408,22 @@ shared-migration limitations. The revision gate and synthetic activation/rollbac
 tests pass. Live staging execution and repository environment protections were
 not exercised or changed here. Keep the operational checklist open until those
 checks are completed; no production deployment is implied by these commits.
+
+## Follow-up security verification — 2026-12-03
+
+The second batch implements #444–#453 in separate commits, followed by regression
+fixture/diagnostic refinements. Full checks: 510 server tests and 133 client tests,
+auth smoke, client production build, design-system lint, actionlint and diff
+checks pass. Focused HTTP tests additionally confirm that duplicate refresh gets
+409 without deleting the winner cookie and that logout rejects both previously
+issued access and rotated refresh credentials. All three npm audits report zero
+advisories. The new-commit secret scan reports one known synthetic encryption
+fixture in startupConfig.test.js; no real credential was detected. Available full
+history was privately scanned as recorded under #449.
+
+No application deployment, SSH connection, upstream tracing retention/access
+change or GitHub Environment protection change was performed. #453's real
+staging/rollback drill and configured production-environment protections remain
+operational acceptance items. #374 and #415 retain their previously documented
+live-account/provider-log requirements. The first batch is PR #454; this batch
+builds on it and must be reviewed/merged in that order.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setRefreshCookie, clearRefreshCookie, } from '../services/users.js';
+import { setRefreshCookie, clearRefreshCookie } from '../services/users.js';
 
 test('HTTPS refresh cookies are host-only, HttpOnly, Secure and Lax, with a narrow path', async () => {
   const saved = process.env.PUBLIC_URL;

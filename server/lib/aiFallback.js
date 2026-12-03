@@ -137,16 +137,16 @@ export async function runWithFallback(candidates, attempt, {
         failures.set(candidate.provider, { provider: candidate.provider, model: candidate.model, ...failure });
         if (failure.code === 'AI_TIMEOUT') {
           health.recordTimeout(keyOf(candidate), now());
-          warn(`[${label}] ${candidate.provider} (${candidate.model}) did not answer in time — trying it last for the next ${Math.round(DEMOTE_FOR_MS / 60000)} min`);
+          warn('Provider timeout', { provider: candidate.provider, code: 'ETIMEDOUT' });
           break; // a retry of the same model would likely hang again
         }
 
         if (/tool_use_failed|failed_generation/.test(failure.message) && n < maxToolRetries) {
-          warn(`[${label}] tool_use_failed (attempt ${n + 1}/${maxToolRetries + 1}) — retrying same model`);
+          warn('Retrying tool format', { provider: candidate.provider, code: 'tool_use_failed', attempt: n + 1 });
           continue; // retry the same model
         }
         // quota, tool format exhausted, a retired model, or any other provider error → next provider
-        warn(`[${label}] ${candidate.provider} (${candidate.model}) failed — trying next (${failure.message.slice(0, 80)})`);
+        warn('Provider failed', { provider: candidate.provider, error: err });
         break;
       }
     }
@@ -202,7 +202,7 @@ export async function* streamWithFallback(candidates, makeStream, {
       if (failure.code === 'AI_TIMEOUT') health.recordTimeout(keyOf(candidate), now());
       if (yielded) throw err; // already partly shown: cannot start over elsewhere
       failures.set(candidate.provider, { provider: candidate.provider, model: candidate.model, ...failure });
-      warn(`[${label}] ${candidate.provider} (${candidate.model}) failed to stream — trying next (${failure.message.slice(0, 80)})`);
+      warn('Provider stream failed', { provider: candidate.provider, error: err });
     } finally {
       // Abort first, so the request itself is cancelled and not only the iteration:
       // this is what happens when the caller stops reading (the browser closed the

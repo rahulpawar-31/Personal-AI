@@ -269,3 +269,7 @@ SSH identity change, environment protection change or rollback drill was run in
 this code session; those operational acceptance checks remain for an authorized
 operator. Revisions predating the new deployment script/readiness endpoint are
 not supported as new deployment targets.
+
+Deployment refinements: the shared environment file is attached only after
+installation/build, so dependency installation cannot read it from the release.
+Successful activation and rollback persist the selected process with `pm2 save`.

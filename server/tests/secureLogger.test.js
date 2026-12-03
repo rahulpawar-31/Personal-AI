@@ -22,3 +22,9 @@ test('sanitizing circular objects and hostile getters remains safe', () => {
   Object.defineProperty(value, 'error', { enumerable: true, get() { throw new Error('must not evaluate'); } });
   assert.deepEqual(sanitizeDiagnostic(value), { status: 500, details: '[Circular]', error: '[REDACTED]' });
 });
+
+test('provider Error getters cannot break diagnostic logging', () => {
+  const error = new Error('private error');
+  Object.defineProperty(error, 'code', { get() { throw new Error('private getter'); } });
+  assert.deepEqual(sanitizeDiagnostic(error), { name: 'Error', code: '[REDACTED]' });
+});

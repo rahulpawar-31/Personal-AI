@@ -15,14 +15,19 @@ export function sanitizeDiagnostic(value, key = '', seen = new WeakSet(), depth 
   if (seen.has(value)) return '[Circular]';
   seen.add(value);
   if (value instanceof Error) {
-    return Object.fromEntries(['name','code','status','statusCode','requestId'].filter(k => value[k] !== undefined).map(k => [k, sanitizeDiagnostic(value[k], k, seen, depth + 1)]));
+    const fields = Object.getOwnPropertyDescriptors(value);
+    const result = { name: 'Error' };
+    for (const k of ['name','code','status','statusCode','requestId']) {
+      if (fields[k]) result[k] = 'value' in fields[k] ? sanitizeDiagnostic(fields[k].value, k, seen, depth + 1) : '[REDACTED]';
+    }
+    return result;
   }
   if (Array.isArray(value)) return value.slice(0, 30).map(v => sanitizeDiagnostic(v, '', seen, depth + 1));
   const result = {};
   for (const [k, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(value)).slice(0, 30)) {
     // Unknown object keys can themselves contain private data. Only structured
     // diagnostic keys are emitted; credentials/payload fields are never traversed.
-    if (!['code','status','statusCode','requestId','provider','name','count','durationMs','attempt','error','details'].includes(k)) continue;
+    if (!['code','status','statusCode','requestId','provider','name','count','userId','durationMs','attempt','error','details'].includes(k)) continue;
     result[k] = 'value' in descriptor ? sanitizeDiagnostic(descriptor.value, k, seen, depth + 1) : '[REDACTED]';
   }
   return result;

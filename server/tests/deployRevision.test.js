@@ -33,7 +33,7 @@ for (const fail of [false, true]) test(`synthetic release ${fail ? 'rolls back w
   const command = (name, source) => fs.writeFileSync(path.join(bin,name), '#!/usr/bin/env bash\nset -eu\n' + source, { mode: 0o755 });
   command('git', 'case "$3" in fetch) exit 0;; rev-parse) printf "%s\\n" "$TEST_SHA";; archive) tar -c -C "$TEST_FIXTURE" .;; *) exit 2;; esac\n');
   command('npm', 'exit 0\n');
-  command('pm2', 'printf "%s" "$DEVOS_REVISION" > "$TEST_STATE"\nprintf "%s\\n" "$DEVOS_REVISION" >> "$TEST_ACTIVATIONS"\n');
+  command('pm2', 'if [[ "$1" == save ]]; then exit 0; fi\nprintf "%s" "$DEVOS_REVISION" > "$TEST_STATE"\nprintf "%s\\n" "$DEVOS_REVISION" >> "$TEST_ACTIVATIONS"\n');
   command('curl', 'revision="$(cat "$TEST_STATE")"\nif [[ "$TEST_FAIL" == 1 && "$revision" == "$TEST_SHA" ]]; then exit 22; fi\nprintf \'{"ok":true,"revision":"%s"}\\n\' "$revision"\n');
   const state = path.join(directory,'active');
   const activations = path.join(directory,'activations');

@@ -36,6 +36,7 @@ cleanup() {
   if [[ "$code" -ne 0 && "$switched" -eq 1 ]]; then
     echo 'Deployment health check failed; restoring previous release'
     if activate "$previous" "$previous_revision"; then
+      pm2 save || echo 'Rollback restored but PM2 persistence failed; operator action required'
       if [[ "$previous_revision" == legacy ]]; then
         curl --fail --silent --show-error --max-time 5 "${health_url%/api/ready}/api/webhook/info" >/dev/null 2>&1 || echo 'Previous process restored; verify its health manually'
       elif ! ready "$previous_revision"; then echo 'Rollback activated but health is unconfirmed; operator action required'; fi
@@ -52,11 +53,11 @@ git -C "$repository" fetch --no-tags origin "$revision"
 [[ "$(git -C "$repository" rev-parse "$revision^{commit}")" == "$revision" ]] || exit 1
 stage="$(mktemp -d "$release_root/.stage-XXXXXXXX")"
 git -C "$repository" archive "$revision" | tar -x -C "$stage"
-ln -s "$shared_env" "$stage/.env"
 HUSKY=0 npm ci --prefix "$stage"
 npm ci --prefix "$stage/server"
 npm ci --include=dev --prefix "$stage/client"
 npm run build --prefix "$stage"
+ln -s "$shared_env" "$stage/.env"
 printf '%s\n' "$revision" > "$stage/.revision"
 release="$release_root/$revision-$(date +%s)-$$"
 mv "$stage" "$release"
@@ -70,6 +71,7 @@ CONFIG
 switched=1
 activate "$release" "$revision"
 ready "$revision"
+pm2 save
 ln -s "$release" "$release_root/.next-current-$$"
 node -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$release_root/.next-current-$$" "$release_root/current"
 echo "Deployment healthy at exact revision $revision"

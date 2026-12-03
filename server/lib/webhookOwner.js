@@ -19,7 +19,7 @@ export async function findOwnerCreds(repoFullName, { listUserIds, getCreds }) {
   const settled = await Promise.allSettled(userIds.map(id => getCreds(id)));
   const credsList = settled.map((r, i) => {
     if (r.status === 'fulfilled') return r.value;
-    logger.warn('lib/webhookOwner:21', `[webhook/github] could not load credentials for user ${userIds[i]}: ${r.reason?.message ?? r.reason}`);
+    logger.warn('webhook.owner.credentials_failed', { userId: userIds[i], error: r.reason });
     return null;
   });
   return credsList.find(c =>
