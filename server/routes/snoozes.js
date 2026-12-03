@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { dbListSnoozes, dbUpsertSnooze, dbRemoveSnooze, dbRemoveReturnedSnoozes } from '../services/db.js';
@@ -14,7 +15,7 @@ router.get('/api/snoozes', requireAuth, async (req, res) => {
     await dbRemoveReturnedSnoozes(uid, returnedCutoff());
     res.json(await dbListSnoozes(uid));
   } catch (err) {
-    console.error('[snoozes]', err);
+    logger.error('routes/snoozes:17', '[snoozes]', err);
     res.status(500).json({ error: 'Could not load your snoozed items' });
   }
 });
@@ -31,7 +32,7 @@ router.put('/api/snoozes', requireAuth, async (req, res) => {
   try {
     res.json(await dbUpsertSnooze(uid, snooze));
   } catch (err) {
-    console.error('[snoozes]', err);
+    logger.error('routes/snoozes:34', '[snoozes]', err);
     res.status(500).json({ error: 'Could not snooze that item' });
   }
 });
@@ -46,7 +47,7 @@ router.delete('/api/snoozes', requireAuth, async (req, res) => {
     await dbRemoveSnooze(req.user.userId, key);
     res.json({ ok: true });
   } catch (err) {
-    console.error('[snoozes]', err);
+    logger.error('routes/snoozes:49', '[snoozes]', err);
     res.status(500).json({ error: 'Could not update that item' });
   }
 });

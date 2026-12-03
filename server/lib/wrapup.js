@@ -1,3 +1,4 @@
+import { logger } from './secureLogger.js';
 // server/lib/wrapup.js
 // The end-of-day wrap-up: what got done today, what is still open (and can move
 // to tomorrow), the meetings that happened, and a standup draft to copy.
@@ -208,7 +209,7 @@ export async function buildWrapup(userId, { now = new Date(), deps = defaultGath
   ]);
   const got = {};
   results.forEach((r, i) => {
-    if (r.status === 'rejected') console.error(`[wrapup] user ${userId} ${names[i]}:`, r.reason?.message);
+    if (r.status === 'rejected') logger.error('lib/wrapup:211', `[wrapup] user ${userId} ${names[i]}:`, r.reason?.message);
     got[names[i]] = r.status === 'fulfilled' && Array.isArray(r.value) ? r.value : [];
   });
 
@@ -233,7 +234,7 @@ const defaultRunDeps = {
 export async function runWrapup(userId, { sendToSlack = false, now = new Date(), deps = defaultRunDeps } = {}) {
   const wrapup = await deps.build(userId, { now });
   // A failed save must not lose a wrap-up that was built (and maybe sent).
-  await deps.save(userId, wrapup).catch(err => console.error(`[wrapup] could not save for user ${userId}:`, err.message));
+  await deps.save(userId, wrapup).catch(err => logger.error('lib/wrapup:236', `[wrapup] could not save for user ${userId}:`, err));
   // A day with nothing done and nothing open stays in the app: a DM saying so
   // every weekend and holiday is noise.
   if (sendToSlack && !wrapup.empty) await deps.send(formatWrapupSlack(wrapup), await deps.creds(userId));
@@ -279,8 +280,8 @@ export async function runDueWrapups({ now = new Date(), deps = defaultDueDeps } 
 
   await Promise.allSettled(due.map(({ userId, date, sendToSlack }) =>
     deps.run(userId, { sendToSlack, now }).catch(async err => {
-      console.error(`[cron/wrapup] user ${userId}:`, err.message);
-      await deps.release?.(userId, date).catch(e => console.error(`[cron/wrapup] could not release user ${userId}:`, e.message));
+      logger.error('lib/wrapup:282', `[cron/wrapup] user ${userId}:`, err);
+      await deps.release?.(userId, date).catch(e => logger.error('lib/wrapup:283', `[cron/wrapup] could not release user ${userId}:`, e));
     })
   ));
   return due.map(d => d.userId);

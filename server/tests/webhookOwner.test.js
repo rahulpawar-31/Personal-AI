@@ -59,7 +59,11 @@ test('a user whose credentials fail to load is skipped, not fatal', async () => 
     });
     assert.equal(found, owner);
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0], /user 1.*cannot decrypt/);
+    const log = JSON.parse(warnings[0]);
+    assert.equal(log.event, 'webhook.owner.credentials_failed');
+    assert.equal(log.details[0].userId, 1);
+    assert.equal(log.details[0].error.name, 'Error');
+    assert.doesNotMatch(warnings[0], /cannot decrypt/);
     const none = await findOwnerCreds('ada/devos', { listUserIds: async () => [1], getCreds: async () => { throw new Error('x'); } });
     assert.equal(none, null);
   } finally {

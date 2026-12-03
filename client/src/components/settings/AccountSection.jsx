@@ -3,7 +3,6 @@ import { apiFetch, clearToken, clearCachedData } from '../../api.js';
 import RolePicker from '../RolePicker.jsx';
 
 export default function AccountSection({ user, onLogout, onUserChange }) {
-  const [email, setEmail]           = useState(user.email || '');
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass]         = useState('');
   const [confirmPass, setConfirmPass] = useState('');
@@ -11,15 +10,6 @@ export default function AccountSection({ user, onLogout, onUserChange }) {
   const [showDelete, setShowDelete]   = useState(false);
   const [status, setStatus]           = useState(null);
   const [saving, setSaving]           = useState(false);
-
-  async function saveEmail() {
-    setSaving('email');
-    setStatus(null);
-    const r = await apiFetch('/api/users/me/email', { method: 'PUT', body: JSON.stringify({ email }) });
-    const d = await r.json();
-    setSaving(false);
-    setStatus(d.ok ? { type: 'success', msg: 'Email updated.' } : { type: 'error', msg: d.error });
-  }
 
   async function saveRole(role) {
     setSaving('role');
@@ -76,24 +66,8 @@ export default function AccountSection({ user, onLogout, onUserChange }) {
       {/* Email */}
       <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
         <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text)', marginBottom: 8 }}>Email address</div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input
-            type="email"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            placeholder="your@email.com"
-            aria-label="Email address"
-            style={{ flex: 1, minWidth: 180 }}
-          />
-          <button
-            className="primary"
-            onClick={saveEmail}
-            disabled={saving === 'email'}
-            style={{ padding: '0 16px', fontSize: 14, whiteSpace: 'nowrap', flexShrink: 0 }}
-          >
-            {saving === 'email' ? 'Saving…' : 'Save'}
-          </button>
-        </div>
+        <div style={{ color: 'var(--text)', fontSize: 14 }}>{user.email || 'No verified Google email connected'}</div>
+        <p style={{ color: 'var(--muted)', fontSize: 13 }}>To change your email, sign in again and reconnect Google in Settings.</p>
       </div>
 
       {/* Role */}

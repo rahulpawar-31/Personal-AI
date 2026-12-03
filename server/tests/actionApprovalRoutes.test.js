@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { once } from 'node:events';
+import { createActionsRouter } from '../routes/actions.js';
+import { createAuthGuards } from '../middleware/auth.js';
+import { signToken } from '../services/users.js';
+import { createInMemoryPendingActionStore } from '../services/stores/pendingActionStore.js';
+
+async function fixture(t, overrides = {}) {
+  const store = createInMemoryPendingActionStore();
+  const calls = [], credentialUsers = [];
+  const router = createActionsRouter({
+    ...createAuthGuards({ findUser: async id => ({ id, username: `user-${id}`, tokenVersion: 0, isActive: true }) }),
+    listActions: (...args) => store.listPendingActions(...args), getAction: (...args) => store.getPendingAction(...args),
+    transition: (...args) => store.transitionPendingAction(...args),
+    getUserCreds: async uid => { credentialUsers.push(uid); return { GITHUB_TOKEN: 'synthetic-owner-token' }; },
+    executeAction: async (...args) => { calls.push(args); await new Promise(resolve => setTimeout(resolve, 20)); return { ok: true }; },
+    memory: { recordApprovedDraft: async () => {}, logActivity: async () => {} }, ...overrides,
+  });
+  const server = express().use(express.json()).use(router).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const request = (uid, method, path, body) => fetch(base + path, { method, headers: {
+    Authorization: `Bearer ${signToken({ id: uid, username: `user-${uid}` })}`, 'Content-Type': 'application/json',
+  }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { store, calls, credentialUsers, request };
+}
+test('invalid edits do not consume approval or reach credentials/integrations; a corrected edit succeeds', async t => {
+  const f = await fixture(t);
+  const row = await f.store.createPendingAction(7, 'add_task', { title: 'Draft title' });
+  const path = `/api/actions/${row.id}/approve`;
+  const invalid = await f.request(7, 'POST', path, { edited: { title: { nested: 'bad' } } });
+  assert.equal(invalid.status, 400);
+  assert.equal((await f.store.getPendingAction(7, row.id)).status, 'pending');
+  assert.deepEqual(f.credentialUsers, []);
+  assert.deepEqual(f.calls, []);
+  assert.equal((await f.request(7, 'POST', path, { edited: { title: 'Reviewed final title' } })).status, 200);
+  assert.equal(f.calls[0][1].title, 'Reviewed final title');
+  assert.equal(f.calls[0][4], 7);
+});
+test('forged identity/approval fields and malformed edit containers never execute a send', async t => {
+  const f = await fixture(t);
+  const row = await f.store.createPendingAction(7, 'send_email', { to: 'owner@example.test', body: 'Draft' });
+  for (const edited of [[], null, { userId: 99 }, { creds: { token: 'override' } }, { to: 'bad\r\nBcc: attacker@example.test' }]) {
+    assert.equal((await f.request(7, 'POST', `/api/actions/${row.id}/approve`, { edited })).status, 400);
+  }
+  assert.deepEqual(f.calls, []);
+  assert.equal((await f.store.getPendingAction(7, row.id)).status, 'pending');
+});
+test('cross-user list/approve/reject cannot disclose, claim or execute another account action', async t => {
+  const f = await fixture(t);
+  const row = await f.store.createPendingAction(7, 'create_note', { title: 'Private owner title' });
+  assert.deepEqual(await (await f.request(99, 'GET', '/api/actions/pending')).json(), []);
+  for (const operation of ['approve','reject']) {
+    const response = await f.request(99, 'POST', `/api/actions/${row.id}/${operation}`, { edited: { title: 'Injected' } });
+    assert.equal(response.status, 404);
+    assert.doesNotMatch(await response.text(), /Private owner title/);
+  }
+  assert.equal((await f.store.getPendingAction(7, row.id)).status, 'pending');
+  assert.deepEqual(f.calls, []);
+});
+test('simultaneous HTTP approvals execute exactly once and reject replay', async t => {
+  const f = await fixture(t);
+  const row = await f.store.createPendingAction(7, 'add_task', { title: 'Approved once' });
+  const path = `/api/actions/${row.id}/approve`;
+  const responses = await Promise.all([f.request(7, 'POST', path, {}), f.request(7, 'POST', path, {})]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+  assert.equal(f.calls.length, 1);
+  assert.equal((await f.request(7, 'POST', path, {})).status, 409);
+  assert.equal(f.calls.length, 1);
+});
+test('credential failures are finalized safely and do not expose provider secrets', async t => {
+  const f = await fixture(t, { getUserCreds: async () => { throw new Error('synthetic-secret-provider-failure'); } });
+  const row = await f.store.createPendingAction(7, 'add_task', { title: 'Cannot run' });
+  const response = await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {});
+  assert.doesNotMatch(await response.text(), /synthetic-secret/);
+  assert.equal((await f.store.getPendingAction(7, row.id)).status, 'error');
+  assert.deepEqual(f.calls, []);
+});

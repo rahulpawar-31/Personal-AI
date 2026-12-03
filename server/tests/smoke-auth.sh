@@ -51,7 +51,7 @@ remove_data_files() {
   # tokens.json and memory.json are the legacy single-file formats the server
   # still migrates from: a real one would be adopted by the throwaway server's
   # first user (id 1), so they are set aside and removed like the rest.
-  rm -f "$SERVER_DIR/users.json" "$SERVER_DIR/integrations.json" "$SERVER_DIR/pending_actions.json"
+  rm -f "$SERVER_DIR/users.json" "$SERVER_DIR/integrations.json" "$SERVER_DIR/pending_actions.json" "$SERVER_DIR/refresh_sessions.json"
   rm -f "$SERVER_DIR/tokens.json" "$SERVER_DIR/memory.json"
   rm -f "$SERVER_DIR"/memory_*.json
   rm -rf "$SERVER_DIR/tokens"
@@ -66,7 +66,7 @@ BACKUP_DIR=""
 DATA_SET_ASIDE=0
 set_aside_data_files() {
   local f
-  for f in "$SERVER_DIR/users.json" "$SERVER_DIR/integrations.json" "$SERVER_DIR/pending_actions.json" \
+  for f in "$SERVER_DIR/users.json" "$SERVER_DIR/integrations.json" "$SERVER_DIR/pending_actions.json" "$SERVER_DIR/refresh_sessions.json" \
            "$SERVER_DIR/tokens.json" "$SERVER_DIR/memory.json" \
            "$SERVER_DIR"/memory_*.json "$SERVER_DIR/tokens"; do
     [[ -e "$f" ]] || continue
@@ -309,7 +309,7 @@ run_routes \
   "email (approve-draft, empty)|POST|/api/email/approve-draft||400" \
   "email (archive)|POST|/api/email/archive|{\"id\":\"x\"}|authed" \
   "email (get one, no Google)|GET|/api/email/abc||403" \
-  "account (update email)|PUT|/api/users/me/email|{\"email\":\"smoke@example.com\"}|200" \
+  "account (update email)|PUT|/api/users/me/email|{\"email\":\"smoke@example.com\"}|409" \
   "admin (users) — non-admin refused|GET|/api/admin/users||403" \
   "admin (stats) — non-admin refused|GET|/api/admin/stats||403" \
   "admin (delete user) — non-admin refused|DELETE|/api/admin/users/999999||403" \

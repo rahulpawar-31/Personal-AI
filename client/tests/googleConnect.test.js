@@ -55,3 +55,9 @@ test('every error comes with a message to show, and trying again is just calling
   ]) assert.ok(out.message && out.message.length > 10);
   assert.deepEqual(await startGoogleConnect(reply(200, { url: URL_OK })), { url: URL_OK }, 'works after earlier failures');
 });
+
+test('recent-authentication requirements explain how to continue', async () => {
+  const result = await startGoogleConnect(async () => ({ status: 403, ok: false }));
+  assert.equal(result.error, 'reauth');
+  assert.match(result.message, /Sign in again/);
+});

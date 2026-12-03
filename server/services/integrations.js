@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/integrations.js
 // Per-user integration key storage.
 // Postgres when available; JSON file fallback for local dev.
@@ -82,7 +83,7 @@ export async function getUserCredentials(userId) {
   // After ENCRYPTION_SECRET changes every key fails to decrypt and every
   // integration looks "not connected". Say so in the log (never the values).
   if (unreadable > 0) {
-    console.warn(`[integrations] ${unreadable} saved key(s) for user ${userId} could not be decrypted — was ENCRYPTION_SECRET changed?`);
+    logger.warn('services/integrations:85', `[integrations] ${unreadable} saved key(s) for user ${userId} could not be decrypted — was ENCRYPTION_SECRET changed?`);
   }
   return creds;
 }

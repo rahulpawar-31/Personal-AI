@@ -1,9 +1,11 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/users.js
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { dbCreateUser, dbFindByUsername, dbFindById, dbUpdateEmail, dbUpdateRole, dbUpdatePasswordHash, dbDeleteUser, dbBumpTokenVersion, dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser } from './db.js';
 import { isHttps, isProduction } from '../lib/env.js';
+import { refreshSessions } from './refreshSessions.js';
 import { isValidRole } from '../lib/roles.js';
 
 export { dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser };
@@ -12,7 +14,7 @@ export { dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser };
 // lib/startupConfig.js). Random bytes, so it cannot be guessed from the clock.
 const _jwtFallback = crypto.randomBytes(32).toString('hex');
 if (!process.env.JWT_SECRET) {
-  console.warn('[auth] JWT_SECRET not set — using temporary secret; tokens will invalidate on restart');
+  logger.warn('services/users:16', '[auth] JWT_SECRET not set — using temporary secret; tokens will invalidate on restart');
 }
 
 export function getJwtSecret() {
@@ -66,7 +68,7 @@ export function loginFailureStatus(err) {
 export async function loginUser(username, password) {
   if (!username || !password) throw new LoginError('Username and password are required');
   const user = await dbFindByUsername(username);
-  if (!user) throw new LoginError('Invalid username or password');
+  if (!user || user.isActive === false || user.is_active === false) throw new LoginError('Invalid username or password');
 
   // Handle both Postgres (snake_case) and JSON file (camelCase) schemas
   const hash = user.password_hash ?? user.passwordHash;
@@ -85,7 +87,7 @@ export function tokenVersionOf(row) {
 
 // Short-lived access token — sent in response body, held in memory by the frontend.
 export function signToken(user) {
-  return jwt.sign({ userId: user.id, username: user.username, type: 'access' }, getJwtSecret(), { expiresIn: '15m' });
+  return jwt.sign({ userId: user.id, username: user.username, type: 'access', tv: tokenVersionOf(user), authTime: user.authTime ?? Math.floor(Date.now() / 1000) }, getJwtSecret(), { expiresIn: '15m' });
 }
 
 // Long-lived refresh token — sent as httpOnly cookie only.
@@ -97,11 +99,11 @@ export function signRefreshToken(user) {
 // the account's number (endSessions) therefore ends every session at once.
 // Tokens issued before this existed have no number, which counts as 0.
 export function refreshTokenIsCurrent(payload, account) {
-  return (payload?.tv ?? 0) === (account?.tokenVersion ?? 0);
+  return (payload?.tv ?? 0) === tokenVersionOf(account);
 }
 
 // Ends every session of a user: their refresh tokens stop working at once.
-// Access tokens already handed out last until they expire (15 minutes).
+// Access and refresh tokens are checked against this number on every use.
 // Returns the new number, or null if the user does not exist.
 export async function endSessions(userId) {
   return dbBumpTokenVersion(userId);
@@ -135,13 +137,11 @@ export function verifyAccessToken(token) {
 }
 
 // Set the httpOnly refresh cookie on a response.
-export function setRefreshCookie(res, user) {
-  res.cookie('refresh_token', signRefreshToken(user), {
-    httpOnly:  true,
-    sameSite:  'lax',
-    secure:    isHttps(),
-    maxAge:    30 * 24 * 60 * 60 * 1000, // 30 days in ms
-    path:      '/api/auth/refresh',
+export async function setRefreshCookie(res, user, rotated = null) {
+  const session = rotated ?? await refreshSessions.issue(user.id, tokenVersionOf(user));
+  res.cookie('refresh_token', session.token, {
+    httpOnly: true, sameSite: 'lax', secure: isHttps(),
+    maxAge: Math.max(0, session.expiresAt - Date.now()), path: '/api/auth/refresh',
   });
 }
 

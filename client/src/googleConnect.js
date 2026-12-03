@@ -12,6 +12,7 @@
 // message is fixed wording that is safe to show: never text taken from the server,
 // which could carry internals.
 export const GOOGLE_CONNECT_MESSAGES = {
+  reauth: 'Sign in again before changing your Google connection.',
   session:  'Your session has expired. Sign in again, then connect Google.',
   network:  "Couldn't reach the server. Check your connection and try again.",
   server:   "Google sign-in couldn't be started. Please try again in a moment.",
@@ -20,8 +21,9 @@ export const GOOGLE_CONNECT_MESSAGES = {
 
 const fail = error => ({ error, message: GOOGLE_CONNECT_MESSAGES[error] });
 
-export function googleConnectInitPath(origin, { fromSettings = false } = {}) {
+export function googleConnectInitPath(origin, { fromSettings = false, capability = 'read' } = {}) {
   const params = new URLSearchParams({ origin });
+  if (capability !== 'read') params.set('capability', capability);
   if (fromSettings) params.set('from', 'settings');
   return `/api/auth/google/init?${params}`;
 }
@@ -33,6 +35,7 @@ export async function startGoogleConnect(fetchInit) {
   } catch {
     return fail('network');
   }
+  if (r.status === 403) return fail('reauth');
   if (r.status === 401) return fail('session');
   if (!r.ok) return fail('server');
   let data;

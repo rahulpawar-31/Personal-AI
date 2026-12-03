@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/trello.js
 // Trello REST API — no SDK needed
 
@@ -22,7 +23,7 @@ async function trelloFetch(path, method = 'GET', body = null, creds = {}) {
     if (!res.ok) throw new Error(`Trello ${res.status}: ${path}`);
     return res.json();
   } catch (err) {
-    console.error('[trello]', err.message);
+    logger.error('services/trello:25', '[trello]', err);
     return null;
   }
 }

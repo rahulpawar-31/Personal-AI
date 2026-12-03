@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import auth     from '../services/auth.js';
 import gmail    from '../services/gmail.js';
@@ -46,11 +47,11 @@ router.post('/api/email/send', requireAuth, sendLimiter, async (req, res) => {
     if (!body?.trim()) return res.status(400).json({ error: 'body required' });
     const result = await gmail.sendEmail(uid, to, subject ?? '(no subject)', body);
     memory.logActivity(uid, 'send_email', { to, title: subject }, 'success');
-    console.log(`[email] sent to=${to} subject=${JSON.stringify(subject)}`);
+    logger.info('routes/comms:49', `[email] sent to=${to} subject=${JSON.stringify(subject)}`);
     res.json(result);
   } catch (e) {
     if (e instanceof EmailValidationError) return res.status(400).json({ error: e.message });
-    console.error(`[email] send failed to=${JSON.stringify(req.body?.to)}: ${e.message}`);
+    logger.error('routes/comms:53', `[email] send failed to=${JSON.stringify(req.body?.to)}: ${e.message}`);
     memory.logActivity(uid, 'send_email', { to: req.body?.to, title: req.body?.subject }, 'error', e.message);
     res.status(500).json({ error: `Failed to send email: ${e.message}` });
   }
@@ -73,11 +74,11 @@ router.post('/api/email/approve-draft', requireAuth, sendLimiter, async (req, re
     const sent = await gmail.sendEmail(uid, to, subject ?? '(no subject)', edited);
     memory.recordApprovedDraft(uid, original, edited, 'email');
     memory.logActivity(uid, 'approve_draft', { to, title: subject }, 'success');
-    console.log(`[email] draft approved and sent to=${to} subject=${JSON.stringify(subject)}`);
+    logger.info('routes/comms:76', `[email] draft approved and sent to=${to} subject=${JSON.stringify(subject)}`);
     res.json(sent);
   } catch (e) {
     if (e instanceof EmailValidationError) return res.status(400).json({ error: e.message });
-    console.error(`[email] approve-draft failed to=${JSON.stringify(req.body?.to)}: ${e.message}`);
+    logger.error('routes/comms:80', `[email] approve-draft failed to=${JSON.stringify(req.body?.to)}: ${e.message}`);
     memory.logActivity(uid, 'approve_draft', { to: req.body?.to }, 'error', e.message);
     res.status(500).json({ error: `Failed to send email: ${e.message}` });
   }

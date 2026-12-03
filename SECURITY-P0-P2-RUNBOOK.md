@@ -269,3 +269,204 @@ LinkedIn content and deleting real accounts were not performed. Issue #415 still
 needs private Render logs or a controlled provider reproduction to confirm the
 cause of Gemini latency. Existing timeout/fallback/cooldown coverage passes; no
 model settings or production provider configuration were changed here.
+
+## Immediate access-session revocation (#444)
+
+Access tokens now carry the account token version. Every protected request,
+including admin and `/api/users/me`, reads the current account and rejects deleted,
+inactive or revoked sessions. Datastore failure returns 503 without running the
+handler. Logout and password changes bump the same version for both access and
+refresh credentials. Legacy access tokens without a version are rejected and
+must be refreshed or signed in again. No authentication-state cache delays
+revocation. This adds one account lookup to each authenticated request.
+
+## Refresh credential rotation (#445)
+
+Refresh cookies now hold opaque random credentials. Only their SHA-256 hashes
+are persisted in `refresh_sessions`, scoped to an account/version and a family
+whose absolute lifetime is 30 days. Each refresh atomically consumes the old
+record and creates one successor without extending that lifetime. Concurrent
+refreshes have one winner; a duplicate within five seconds receives 409 with no
+cookie deletion or successor disclosure. Later reuse ends all account sessions.
+Logout/password changes revoke the account version; expired rows are pruned.
+Datastore failure returns 503 and never falls back to stateless refresh. Old JWT
+refresh cookies must sign in again after deployment. The JSON development adapter
+uses mode 0600; production uses Postgres. No raw refresh credential enters storage.
+
+## Verified Google identity linking (#446)
+
+Google sign-in recognizes an existing Google id; it never joins accounts solely
+because a contact email matches. Linking or changing Google identity starts from
+an authenticated connection within five minutes of password/Google sign-in.
+Refreshes preserve the original authentication time and cannot reset that window.
+The callback checks the current account/version and Google's verified email,
+then atomically compares the prior Google id while updating identity/email.
+Concurrent changes and identities already linked elsewhere fail closed.
+Existing Google-id users can still sign in. Password accounts previously relying
+on email-only matching must first sign in with their password, then connect
+Google. Unverified free-text email changes are disabled; Settings directs the
+user to verified Google connection. Existing contact emails are not retroactively
+trusted for authentication. No automatic merges or reassignment are performed.
+
+## Private AI tracing (#447)
+
+Automatic LangSmith/LangChain payload tracing is forced off, including legacy
+flags. A key alone enables nothing. Optional metadata-only callbacks export only
+operation ids, fixed names, timing and success/failure; prompts, messages, tool
+arguments/results, user ids and raw provider errors never enter the exporter.
+Exports fail without affecting provider responses. Before opting in, create a
+private LangSmith project, restrict access to named operators, configure upstream
+retention to 1–7 days and confirm those choices with the `DEVOS_TRACING_*` settings
+in `.env.example`. The application requires the explicit access-review flag and
+valid retention declaration; it cannot enforce or inspect the upstream dashboard.
+Previously collected traces are not erased by this change: review/delete them in
+LangSmith and remove old sharing permissions. Payload debugging is unsupported.
+
+## Incremental Google permissions (#448)
+
+Sign-in requests only OpenID/email/profile and never overwrites the integration
+grant. Basic connection adds `gmail.readonly` and
+`calendar.events.owned.readonly` for inbox/triage and primary-calendar reads.
+Settings exposes separate incremental consent for sending (`gmail.send`), drafts
+(`gmail.compose`), archive (`gmail.modify`) and calendar edits
+(`calendar.events.owned`). Google offers no narrower archive scope; compose and
+modify also permit sending, as documented by Google. The application approval
+gate still governs sends. Full-calendar management permission is no longer
+requested. Incremental consent preserves an existing refresh token when Google
+omits it; denied consent leaves saved integration credentials untouched.
+
+Scope references: https://developers.google.com/workspace/gmail/api/auth/scopes
+and https://developers.google.com/workspace/calendar/api/auth. Existing Google
+grants are not automatically narrowed: revoke the app in Google Account security,
+then sign in and reconnect with only the required capabilities. Local disconnect
+removes credentials; revoke upstream to remove previously granted permissions.
+Real provider consent was not exercised by synthetic regression tests.
+
+## Private runtime files (#449)
+
+Inventory: users/integrations, pending actions, refresh sessions, per-user and
+legacy memory, token migrations, briefs/digests/wrapups, snoozes and alerts are
+private runtime data. All known generated paths are ignored. `.env.*` variants
+are ignored in any directory, retaining `.env.example` and `*.example` templates.
+`server/memory_<id>.json` was the missing runtime pattern and is now covered.
+Synthetic `git check-ignore` tests also prove source and templates remain visible.
+Gitleaks 8.30.1 scanned the available repository history with full redaction:
+nine occurrences across four known synthetic test-fixture files, no real
+credentials detected. No history rewriting or credential rotation was needed.
+Ignore rules do not untrack an already committed file; review `git ls-files`
+before adding new runtime paths. A scanner finding requires private triage and
+rotation if real, not printing its value in an issue or build log.
+
+## Sanitized security diagnostics (#450)
+
+Authentication, route and integration warnings/errors use `secureLogger` with a
+constant call-site event and generated diagnostic id. An allowlist retains only
+structured diagnostic fields such as status, known error codes, provider names,
+counts and request ids. Free text, provider messages, stack traces, headers,
+cookies, URLs, request/response bodies and unknown object fields are omitted or
+redacted. Circular values and getters cannot escape sanitization. AI fallback
+warnings use the same sink. Startup configuration messages remain fixed text
+naming settings, never values. This intentionally reduces message detail: use
+call-site/diagnostic ids and status codes for debugging, not raw provider objects.
+Existing logs and tracing history are not retroactively scrubbed; apply retention
+and access controls to those stores separately. Do not add credential-bearing
+free text to event identifiers (events in source are constants).
+
+## Production encryption secret strength (#451)
+
+Both early encryption initialization and startup validation now reject missing,
+short (<32 characters), repetitive (<10 distinct characters) or obvious placeholder
+current secrets in production. Generate a new value with `openssl rand -hex 32`;
+these checks reject obvious weakness but cannot prove random generation. No
+secret value is printed. Development fixtures remain supported.
+
+Before upgrading a deployment with a weak existing secret, set a strong new
+`ENCRYPTION_SECRET` and retain the old value as `ENCRYPTION_SECRET_PREVIOUS`.
+Previous secrets deliberately remain readable during migration even if weaker.
+Use the existing Admin re-encryption flow, confirm no old values remain, then
+remove the previous secret. Simply replacing the current secret without keeping
+the old one makes existing credentials unreadable. Back up encrypted data and
+store secrets separately before changing them.
+
+## CI supply-chain controls (#452)
+
+Checkout and setup-node now use full commit SHAs verified against their official
+v4 refs through GitHub's Git API on 2026-12-03. The SSH action was already pinned.
+CI retains contents:read permissions and disables checkout credential persistence.
+Dependabot opens weekly reviewed update PRs for GitHub Actions and each of the
+three npm lockfile directories, grouping only minor/patch npm updates. There is
+no automatic merge. Review upstream release/commit provenance before accepting
+SHA bumps, then require the existing build, audits, auth smoke and regression
+checks. Pinning prevents a moved tag from silently changing executed code; it
+still requires prompt reviewed security updates.
+
+## Exact CI-approved deployments (#453)
+
+See VPS-DEPLOY.md for the new approval gate, pinned known_hosts configuration,
+release layout, version/database readiness checks, automatic code rollback and
+shared-migration limitations. The revision gate and synthetic activation/rollback
+tests pass. Live staging execution and repository environment protections were
+not exercised or changed here. Keep the operational checklist open until those
+checks are completed; no production deployment is implied by these commits.
+
+## Follow-up security verification — 2026-12-03
+
+The second batch implements #444–#453 in separate commits, followed by regression
+fixture/diagnostic refinements. Full checks: 510 server tests and 133 client tests,
+auth smoke, client production build, design-system lint, actionlint and diff
+checks pass. Focused HTTP tests additionally confirm that duplicate refresh gets
+409 without deleting the winner cookie and that logout rejects both previously
+issued access and rotated refresh credentials. All three npm audits report zero
+advisories. The new-commit secret scan reports one known synthetic encryption
+fixture in startupConfig.test.js; no real credential was detected. Available full
+history was privately scanned as recorded under #449.
+
+No application deployment, SSH connection, upstream tracing retention/access
+change or GitHub Environment protection change was performed. #453's real
+staging/rollback drill and configured production-environment protections remain
+operational acceptance items. #374 and #415 retain their previously documented
+live-account/provider-log requirements. The first batch is PR #454; this batch
+builds on it and must be reviewed/merged in that order.
+
+Final identity-store review also verifies that concurrent development Google
+account creation cannot duplicate a Google id or normalized email, matching the
+production identity uniqueness boundary. This additional targeted regression
+passes (511 server tests in total after inclusion).
+
+## Additional #442 acceptance coverage
+
+Action approvals now validate the stored parameters plus human edits against a
+strict schema for every protected intent before claiming the action or loading
+credentials. Unsupported actions, unknown edit fields, identity/credential
+injection, malformed edit containers, invalid email headers, targets/dates and
+out-of-range values return 400 and leave the action pending. Valid classic null
+placeholders are ignored. Invalid old requests can be corrected through the edit
+API or rejected and recreated. The atomic pending-to-processing transition still
+allows only one execution under simultaneous approval; cross-user requests cannot
+list, approve or reject another account's row. Credential lookup failures are
+finalized as an error without exposing raw provider text. Explicitly reviewed
+GitHub issue bodies are used unchanged instead of regenerated after approval.
+
+Persisted memory is now escaped untrusted reference data in both chat engines,
+not appended to their system prompts. Classic history cannot introduce a system
+role. Synthetic tests exercise the real classic route and agent execution/tool
+wrappers with poisoned memory and external content, including a simulated model
+that follows the injected request; the write still queues for the authenticated
+account and no send/approval tool runs. These tests enforce code boundaries,
+not a claim that a language model always ignores malicious wording. Existing
+reviewed draft-only/reversible exceptions from ADR-0004 are unchanged.
+
+Verification adds 13 regressions (524 server tests and 133 client tests total),
+plus isolated auth smoke, production build and design-system checks. No real
+email, issue, message or provider model call was made by these regressions.
+
+## Merge review: Google account replacement
+
+Connecting a different Google identity now replaces the entire integration grant.
+It cannot inherit an old account's refresh token or scope when Google omits those
+fields. Reconsent for the same verified identity still preserves its existing
+refresh token. A legacy connection without a bound Google identity also starts
+with fresh credentials. Old clients remain unable to overwrite the new grant.
+Five additional regressions exercise the actual OAuth callback for same, changed
+and unbound identities, plus encrypted persistence and stale refresh rejection.
+The full suite passes with 529 server tests and 133 client tests.

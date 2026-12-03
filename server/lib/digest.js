@@ -1,3 +1,4 @@
+import { logger } from './secureLogger.js';
 import cron     from 'node-cron';
 import auth     from '../services/auth.js';
 import gmail    from '../services/gmail.js';
@@ -86,7 +87,7 @@ export async function runDigest(userId = null, { sendToSlack = false } = {}) {
   const digest = await _runDigest(userId, { sendToSlack });
   if (userId !== null && userId !== undefined) {
     // A failed save must not lose a digest that was built (and maybe sent).
-    await dbSaveDigest(userId, digest).catch(err => console.error(`[digest] could not save digest for user ${userId}:`, err.message));
+    await dbSaveDigest(userId, digest).catch(err => logger.error('lib/digest:89', `[digest] could not save digest for user ${userId}:`, err));
   }
   return digest;
 }
@@ -125,7 +126,7 @@ export async function runDueBriefs({ now = new Date(), deps = defaultBriefDeps }
 
   // Users in the same tick are independent; one failing must not stop the rest.
   await Promise.allSettled(due.map(({ userId, sendToSlack }) =>
-    deps.run(userId, { sendToSlack }).catch(err => console.error(`[cron/brief] user ${userId}:`, err.message))
+    deps.run(userId, { sendToSlack }).catch(err => logger.error('lib/digest:128', `[cron/brief] user ${userId}:`, err))
   ));
   return due.map(d => d.userId);
 }
@@ -172,13 +173,13 @@ export async function runDueCalendarChecks({ now = new Date(), deps = defaultCal
       if (!(await deps.claim(userId, date))) continue;
       due.push(userId);
     } catch (err) {
-      console.error(`[cron/calendar] user ${userId}:`, err.message);
+      logger.error('lib/digest:175', `[cron/calendar] user ${userId}:`, err);
     }
   }
 
   // Each user's calendar/Slack work is independent; one failing must not stop the rest.
   await Promise.allSettled(due.map(userId =>
-    deps.check(userId).catch(err => console.error(`[cron/calendar] user ${userId}:`, err.message))
+    deps.check(userId).catch(err => logger.error('lib/digest:181', `[cron/calendar] user ${userId}:`, err))
   ));
   return due;
 }
@@ -187,25 +188,25 @@ export function setupCronJobs() {
   // Morning brief: every 5 minutes, send to whoever's chosen local time has just
   // passed (see runDueBriefs). Replaces the old fixed 9 AM server-time job.
   cron.schedule('*/5 * * * *', () => {
-    runDueBriefs().catch(err => console.error('[cron/brief]', err.message));
+    runDueBriefs().catch(err => logger.error('lib/digest:190', '[cron/brief]', err));
   });
 
   // 7 AM calendar check: every 5 minutes, run it for whoever's own 7 AM has just
   // passed (see runDueCalendarChecks), not at 7 AM server time for everyone.
   cron.schedule('*/5 * * * *', () => {
-    runDueCalendarChecks().catch(err => console.error('[cron/calendar]', err.message));
+    runDueCalendarChecks().catch(err => logger.error('lib/digest:196', '[cron/calendar]', err));
   });
 
   // End-of-day wrap-up: every 5 minutes, for users who turned it on and whose
   // chosen local time has just passed (see runDueWrapups in wrapup.js).
   cron.schedule('*/5 * * * *', () => {
-    runDueWrapups().catch(err => console.error('[cron/wrapup]', err.message));
+    runDueWrapups().catch(err => logger.error('lib/digest:202', '[cron/wrapup]', err));
   });
 
   // Alerts for VIP mail and GitHub review requests: every 5 minutes, for users who
   // linked a channel (see runDueAlerts in alerts.js). Users with none are skipped.
   cron.schedule('*/5 * * * *', () => {
-    runDueAlerts().catch(err => console.error('[cron/alerts]', err.message));
+    runDueAlerts().catch(err => logger.error('lib/digest:208', '[cron/alerts]', err));
   });
 
   // Pre-meeting briefs: every 5 min, check each connected user's next few
@@ -238,7 +239,7 @@ export function setupCronJobs() {
           await slack.sendAlert('Pre-meeting brief', lines.join('\n'), 'normal', creds);
         }
       } catch (err) {
-        console.error(`[cron/meeting-brief] user ${userId}:`, err.message);
+        logger.error('lib/digest:241', `[cron/meeting-brief] user ${userId}:`, err);
       }
     }
     // Bound memory — briefed keys older than a day are irrelevant since the

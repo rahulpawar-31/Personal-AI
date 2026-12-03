@@ -29,7 +29,7 @@ export function createPostgresUserStore(pool) {
     async findById(id) {
       const r = await pool.query(
         `SELECT id, username, email, is_active AS "isActive", created_at AS "createdAt",
-                token_version AS "tokenVersion", role
+                token_version AS "tokenVersion", google_id AS "googleId", role
          FROM users WHERE id = $1`,
         [id]
       );
@@ -76,6 +76,13 @@ export function createPostgresUserStore(pool) {
       await pool.query('UPDATE users SET google_id = $1 WHERE id = $2', [googleId, userId]);
     },
 
+    async linkVerifiedGoogleIdentity(userId, googleId, email, expectedGoogleId) {
+      const r = await pool.query(`UPDATE users SET google_id=$2, email=$3
+        WHERE id=$1 AND google_id IS NOT DISTINCT FROM $4 RETURNING id`, [userId, googleId, email, expectedGoogleId]);
+      if (!r.rowCount) throw new Error('Identity changed concurrently; restart Google connection');
+      return true;
+    },
+
     async createGoogleUser({ username, email, googleId }) {
       const r = await pool.query(
         `INSERT INTO users (username, email, password_hash, google_id)
@@ -115,7 +122,7 @@ function createArrayBackedUserStore({ read, write }) {
   }
 
   function toPublicShape(u) {
-    return { id: u.id, username: u.username, email: u.email ?? null, isActive: u.isActive ?? true, createdAt: u.createdAt, tokenVersion: u.tokenVersion ?? 0, role: u.role ?? null };
+    return { id: u.id, username: u.username, email: u.email ?? null, isActive: u.isActive ?? true, createdAt: u.createdAt, tokenVersion: u.tokenVersion ?? 0, googleId: u.googleId ?? null, role: u.role ?? null };
   }
 
   return {
@@ -194,10 +201,22 @@ function createArrayBackedUserStore({ read, write }) {
       if (idx >= 0) { users[idx].googleId = googleId; write(users); }
     },
 
+    async linkVerifiedGoogleIdentity(userId, googleId, email, expectedGoogleId) {
+      const users = read();
+      const user = users.find(u => String(u.id) === String(userId));
+      if (!user || (user.googleId ?? null) !== expectedGoogleId) throw new Error('Identity changed concurrently; restart Google connection');
+      if (users.some(u => u.id !== user.id && (u.googleId === googleId || u.email?.toLowerCase() === email))) throw new Error('Identity already linked');
+      user.googleId = googleId; user.email = email;
+      write(users); return true;
+    },
+
     async createGoogleUser({ username, email, googleId }) {
       const lc = username.toLowerCase();
       const users = read();
       if (users.find(u => u.username === lc)) throw new Error('Username already taken');
+      if (users.some(u => u.googleId === googleId || (email && u.email?.toLowerCase() === email.trim().toLowerCase()))) {
+        throw new Error('Identity already linked');
+      }
       const user = {
         id: nextId(users), username: lc, email: email || null,
         passwordHash: 'GOOGLE_AUTH_ONLY', googleId,

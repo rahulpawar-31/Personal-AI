@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/gmail.js
 import { google } from 'googleapis';
 import { getAuthClient } from './auth.js';
@@ -30,7 +31,7 @@ export async function getInbox(userId, maxResults = 10) {
       authErr.code = 'GOOGLE_AUTH_REQUIRED';
       throw authErr;
     }
-    console.error('[gmail] getInbox:', err.message);
+    logger.error('services/gmail:33', '[gmail] getInbox:', err);
     return [];
   }
 }
@@ -56,7 +57,7 @@ export async function getEmail(userId, messageId) {
       htmlBody: html,
     };
   } catch (err) {
-    console.error('[gmail] getEmail:', err.message);
+    logger.error('services/gmail:59', '[gmail] getEmail:', err);
     return null;
   }
 }
@@ -143,7 +144,7 @@ export async function triageInbox(userId, maxResults = 15) {
       .map((e, i) => ({ ...e, ...(arr.find(r => r.i === i) ?? { priority: 'P2', urgencyScore: 5, intent: '', draftReply: null }) }))
       .sort((a, b) => new Date(b.date) - new Date(a.date));
   } catch (err) {
-    console.error('[gmail] triageInbox batch:', err.message);
+    logger.error('services/gmail:146', '[gmail] triageInbox batch:', err);
     return emails
       .map(e => ({ ...e, priority: 'P2', urgencyScore: 5, intent: '', draftReply: null }))
       .sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -160,7 +161,7 @@ export async function createDraft(userId, to, subject, body) {
     const res = await g.users.drafts.create({ userId: 'me', requestBody: { message: { raw } } });
     return { id: res.data.id, to, subject };
   } catch (err) {
-    console.error('[gmail] createDraft:', err.message);
+    logger.error('services/gmail:163', '[gmail] createDraft:', err);
     throw err;
   }
 }
@@ -172,7 +173,7 @@ export async function sendEmail(userId, to, subject, body) {
     await g.users.messages.send({ userId: 'me', requestBody: { raw } });
     return { sent: true, to, subject };
   } catch (err) {
-    console.error('[gmail] sendEmail:', err.message);
+    logger.error('services/gmail:175', '[gmail] sendEmail:', err);
     throw err;
   }
 }
@@ -187,7 +188,7 @@ export async function archiveEmail(userId, messageId) {
     });
     return { archived: true, id: messageId };
   } catch (err) {
-    console.error('[gmail] archiveEmail:', err.message);
+    logger.error('services/gmail:190', '[gmail] archiveEmail:', err);
     throw err;
   }
 }
@@ -230,7 +231,7 @@ export async function getEmailsByDateRange(userId, startDate, endDate, maxResult
     const emails   = await Promise.all(messages.map(m => getEmail(userId, m.id)));
     return emails.filter(Boolean);
   } catch (err) {
-    console.error('[gmail] getEmailsByDateRange:', err.message);
+    logger.error('services/gmail:233', '[gmail] getEmailsByDateRange:', err);
     return [];
   }
 }

@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import * as userService from '../services/users.js';
 import * as integrations from '../services/integrations.js';
@@ -18,17 +19,12 @@ async function disconnectRemovedUser(userId, heldTokens = null) {
     await auth.revokeGoogleTokens(heldTokens);
     await auth.disconnectUser(userId);
   } catch (err) {
-    console.warn(`[account] Could not clear connections for removed user ${userId}:`, err.message);
+    logger.warn('routes/account:21', `[account] Could not clear connections for removed user ${userId}:`, err);
   }
 }
 
-router.put('/api/users/me/email', requireAuth, async (req, res) => {
-  try {
-    await userService.updateEmail(req.user.userId, req.body.email);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+router.put('/api/users/me/email', requireAuth, (req, res) => {
+  res.status(409).json({ error: 'Sign in again, then reconnect Google in Settings to verify your email address.' });
 });
 
 router.put('/api/users/me/role', requireAuth, async (req, res) => {
@@ -44,7 +40,7 @@ router.put('/api/users/me/password', requireAuth, accountLimiter, async (req, re
   try {
     const updated = await userService.updatePassword(req.user.userId, req.body.currentPassword, req.body.newPassword);
     // Other sessions just ended; give this one a fresh cookie so it stays signed in.
-    userService.setRefreshCookie(res, updated);
+    await userService.setRefreshCookie(res, updated);
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({ error: err.message });

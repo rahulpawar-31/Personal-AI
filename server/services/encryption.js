@@ -1,25 +1,17 @@
+import { productionEncryptionProblem } from '../lib/secretStrength.js';
 // server/services/encryption.js
 // AES-256-GCM authenticated encryption for stored API keys.
 // ENCRYPTION_SECRET → 32-byte key via scrypt. Never store the secret in the DB.
 import crypto from 'crypto';
-import { isProduction } from '../lib/env.js';
 
 const SECRET = process.env.ENCRYPTION_SECRET;
 
-if (!SECRET) {
-  if (isProduction()) {
-    console.error(
-      '[encryption] ENCRYPTION_SECRET is not set in production. Refusing to start — ' +
-      'without it, stored credentials would be encrypted under a hardcoded key shipped in source. ' +
-      'Set ENCRYPTION_SECRET before deploying.'
-    );
-    process.exit(1);
-  }
-  console.warn(
-    '[encryption] ENCRYPTION_SECRET not set — using insecure dev fallback. ' +
-    'Set this variable in your deployment environment before storing real user keys.'
-  );
+const encryptionProblem = productionEncryptionProblem();
+if (encryptionProblem) {
+  console.error(`[encryption] ${encryptionProblem}. Refusing to start.`);
+  process.exit(1);
 }
+if (!SECRET) console.warn('[encryption] ENCRYPTION_SECRET not set — using insecure dev fallback; development only');
 
 // scrypt derives a fixed 32-byte key from whatever-length secret the user provides.
 // Salt is a fixed constant — unique per application, not per record.

@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/github.js
 // GitHub REST API — supports multiple repos via GITHUB_REPOS=owner/repo1,owner/repo2
 // Falls back to GITHUB_OWNER + GITHUB_REPO for single-repo setups.
@@ -82,7 +83,7 @@ async function ghFetch(path, creds = {}) {
     if (!res.ok) throw new Error(`GitHub ${res.status}: ${path}`);
     return res.json();
   } catch (err) {
-    console.error('[github]', err.message);
+    logger.error('services/github:85', '[github]', err);
     return null;
   }
 }

@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/memory.js
 // Per-user persistent memory — Postgres (user_memory table) with JSON file fallback.
 // All exported functions take userId as the first argument.
@@ -250,7 +251,7 @@ export async function logActivity(userId, intent, params = {}, status = 'success
     if (mem.activityLog.length > 500) mem.activityLog = mem.activityLog.slice(-500);
     await save(userId, mem);
   } catch (err) {
-    console.error('[memory] logActivity failed:', err.message);
+    logger.error('services/memory:253', '[memory] logActivity failed:', err);
   }
 }
 

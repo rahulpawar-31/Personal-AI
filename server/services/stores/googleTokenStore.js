@@ -103,6 +103,7 @@ export function createGoogleTokenStore({ persistence, tokensDir, legacyFile }) {
     },
     isConnected(id) {
       const tokens = cache.get(key(id));
+      if (typeof tokens?.scope === 'string' && !/googleapis.com\/auth\/(gmail\.|calendar\.)/.test(tokens.scope)) return false;
       return Boolean(tokens?.refresh_token || (tokens?.access_token && tokens.expiry_date > Date.now()));
     },
     connectedIds() { return [...cache.keys()].filter(id => this.isConnected(id)); },

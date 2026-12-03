@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 // server/services/db.js
 // Postgres when DATABASE_URL is set; JSON file fallback for local dev.
 //
@@ -201,15 +202,19 @@ export async function initDB() {
         )
       `);
 
+      await pool.query(`CREATE TABLE IF NOT EXISTS refresh_sessions (
+        token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_version INTEGER NOT NULL, family TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL, used_at TIMESTAMPTZ
+      )`);
       console.log('[db] Postgres connected — schema ready (users + user_integrations + user_memory)');
     } catch (err) {
       // In production the JSON store would be empty (ephemeral filesystem), which
       // lets anyone register the owner username during an outage. Fail closed.
       if (isProduction()) {
-        console.error('[db] Postgres init failed in production — refusing to fall back to the JSON store:', err.message);
+        logger.error('services/db:213', '[db] Postgres init failed in production — refusing to fall back to the JSON store:', err);
         throw err;
       }
-      console.error('[db] Postgres init failed:', err.message, '— falling back to JSON store');
+      logger.error('services/db:216', '[db] Postgres init failed:', err, '— falling back to JSON store');
       pool = null;
     }
   } else {
@@ -305,3 +310,5 @@ export async function dbConsumeOAuthNonce(nonce, expiresAt) {
   usedOAuthNonces.set(nonce, expiresAt.getTime());
   return true;
 }
+
+export async function dbLinkVerifiedGoogleIdentity(...args) { return userStore.linkVerifiedGoogleIdentity(...args); }

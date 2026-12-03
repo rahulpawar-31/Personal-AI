@@ -227,3 +227,49 @@ PEM CA bundle (or `DATABASE_CA_CERT` to PEM contents) for a private database CA;
 existing `sslrootcert` URL paths are also supported. Self-signed/untrusted remote
 certificates fail closed. `DATABASE_SSL=false` is accepted only outside production
 for `localhost`, `127.0.0.1` or `::1`; do not use it for a remote database.
+
+## Immutable deployment workflow (#453)
+
+The GitHub workflow now requires an explicit 40-character main-branch commit SHA
+with a completed successful **push** run of `CI`. Dispatch it from main. It uses
+the `production` GitHub Environment: configure required reviewers and restrict
+that environment to main in repository settings before enabling deployments.
+The workflow has contents/actions read permission only, uses pinned checkout,
+and never runs `git pull` or selects a moving branch on the VPS.
+
+Add `VPS_KNOWN_HOSTS` alongside the existing host/user/key secrets. Obtain the
+host's SSH public key/fingerprint through a trusted server console and verify it
+out of band. Supply its complete known_hosts entry; do not trust a fresh
+`ssh-keyscan` result without verification. Native SSH requires that exact host
+identity and aborts on a mismatch. The workflow currently uses SSH port 22.
+
+The server keeps its repository at `/var/www/personal-ai` and its protected `.env`
+there. Each deployment fetches the approved commit, archives it into a fresh
+release under `/var/www/devos-releases`, installs the lockfiles, builds, and
+starts/reloads PM2 with that release's absolute working directory and
+`NODE_ENV=production`. The env file is shared by symlink, outside version control.
+A deployment lock serializes server-side changes. Dependencies/build failure
+leave the running release alone. `/api/ready` must confirm database readiness
+and the exact `DEVOS_REVISION` before `current` changes atomically.
+
+An activation/health failure restores the previous release through PM2 and checks
+its readiness. First-rollout rollback can fall back to the existing repository
+process and its old webhook health endpoint. A failed/unconfirmed rollback emits
+an explicit operator-action message and a failing workflow; never treat that as
+success. Releases are retained for inspection; prune old releases only after
+confirming the current and rollback targets. Shared database migrations are not
+rolled back: these changes are additive, and future destructive migrations need
+an explicit compatibility/backup plan. A shared-environment change also affects
+rollback and must remain compatible with the prior binary.
+
+Automated synthetic tests cover exact approval, rejection, release activation,
+version health checks and rollback using mocked Git/npm/PM2/HTTP commands.
+Actionlint validates workflow syntax. No real staging or production deployment,
+SSH identity change, environment protection change or rollback drill was run in
+this code session; those operational acceptance checks remain for an authorized
+operator. Revisions predating the new deployment script/readiness endpoint are
+not supported as new deployment targets.
+
+Deployment refinements: the shared environment file is attached only after
+installation/build, so dependency installation cannot read it from the release.
+Successful activation and rollback persist the selected process with `pm2 save`.

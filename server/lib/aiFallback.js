@@ -1,3 +1,4 @@
+import { logger } from './secureLogger.js';
 // server/lib/aiFallback.js
 // Try each AI provider in order until one answers, and remember why each failed.
 //
@@ -111,7 +112,7 @@ export function emptyReplyError() {
 // code AI_UNAVAILABLE and status 503 whose message names each provider's cause.
 // A provider that does not answer in time counts as failed, like any other error.
 export async function runWithFallback(candidates, attempt, {
-  maxToolRetries = MAX_TOOL_RETRIES, warn = console.warn,
+  maxToolRetries = MAX_TOOL_RETRIES, warn = (...details) => logger.warn('ai.provider.failure', ...details),
   attemptTimeoutMs = ATTEMPT_TIMEOUT_MS, totalTimeoutMs = TOTAL_TIMEOUT_MS, now = Date.now,
   health = providerHealth, label = 'agent',
 } = {}) {
@@ -136,16 +137,16 @@ export async function runWithFallback(candidates, attempt, {
         failures.set(candidate.provider, { provider: candidate.provider, model: candidate.model, ...failure });
         if (failure.code === 'AI_TIMEOUT') {
           health.recordTimeout(keyOf(candidate), now());
-          warn(`[${label}] ${candidate.provider} (${candidate.model}) did not answer in time — trying it last for the next ${Math.round(DEMOTE_FOR_MS / 60000)} min`);
+          warn('Provider timeout', { provider: candidate.provider, code: 'ETIMEDOUT' });
           break; // a retry of the same model would likely hang again
         }
 
         if (/tool_use_failed|failed_generation/.test(failure.message) && n < maxToolRetries) {
-          warn(`[${label}] tool_use_failed (attempt ${n + 1}/${maxToolRetries + 1}) — retrying same model`);
+          warn('Retrying tool format', { provider: candidate.provider, code: 'tool_use_failed', attempt: n + 1 });
           continue; // retry the same model
         }
         // quota, tool format exhausted, a retired model, or any other provider error → next provider
-        warn(`[${label}] ${candidate.provider} (${candidate.model}) failed — trying next (${failure.message.slice(0, 80)})`);
+        warn('Provider failed', { provider: candidate.provider, error: err });
         break;
       }
     }
@@ -168,7 +169,7 @@ export async function runWithFallback(candidates, attempt, {
 // been yielded the caller has already shown it, so a failure after that is thrown,
 // not retried on another provider.
 export async function* streamWithFallback(candidates, makeStream, {
-  warn = console.warn, label = 'llm',
+  warn = (...details) => logger.warn('ai.provider.failure', ...details), label = 'llm',
   attemptTimeoutMs = ATTEMPT_TIMEOUT_MS, totalTimeoutMs = TOTAL_TIMEOUT_MS, now = Date.now,
   health = providerHealth,
 } = {}) {
@@ -201,7 +202,7 @@ export async function* streamWithFallback(candidates, makeStream, {
       if (failure.code === 'AI_TIMEOUT') health.recordTimeout(keyOf(candidate), now());
       if (yielded) throw err; // already partly shown: cannot start over elsewhere
       failures.set(candidate.provider, { provider: candidate.provider, model: candidate.model, ...failure });
-      warn(`[${label}] ${candidate.provider} (${candidate.model}) failed to stream — trying next (${failure.message.slice(0, 80)})`);
+      warn('Provider stream failed', { provider: candidate.provider, error: err });
     } finally {
       // Abort first, so the request itself is cancelled and not only the iteration:
       // this is what happens when the caller stops reading (the browser closed the

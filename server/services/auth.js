@@ -1,3 +1,5 @@
+import { logger } from '../lib/secureLogger.js';
+import { googleScopes } from '../lib/googleScopes.js';
 // server/services/auth.js
 // Google OAuth2 — per-user token storage.
 // Primary store: Postgres (via user_integrations) — survives container restarts.
@@ -13,16 +15,6 @@ import { publicOrigin } from '../lib/env.js';
 const __dirname  = path.dirname(fileURLToPath(import.meta.url));
 const TOKENS_DIR = path.join(__dirname, '..', 'tokens');
 const LEGACY_TOKEN_PATH = path.join(__dirname, '..', 'tokens.json');
-
-const SCOPES = [
-  'openid',
-  'email',
-  'profile',
-  'https://www.googleapis.com/auth/gmail.modify',
-  'https://www.googleapis.com/auth/gmail.compose',
-  'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/calendar',
-];
 
 const tokenStore = createGoogleTokenStore({
   tokensDir: TOKENS_DIR, legacyFile: LEGACY_TOKEN_PATH,
@@ -58,15 +50,18 @@ export async function getAuthClient(userId) {
     const expectedGeneration = tokenStore.generation(userId);
     client.on('tokens', updated => {
       tokenStore.save(userId, updated, { merge: true, expectedGeneration })
-        .catch(() => console.warn('[auth] Could not persist refreshed Google credentials'));
+        .catch(() => logger.warn('services/auth:52', '[auth] Could not persist refreshed Google credentials'));
     });
   }
   return client;
 }
 
-export async function saveTokens(tokens, userId) {
+export async function saveTokens(tokens, userId, { replace = false, store = tokenStore } = {}) {
   if (!userId) throw new Error('userId is required to save Google tokens');
-  await tokenStore.save(userId, tokens);
+  // Incremental consent can omit the refresh token for the same identity.
+  // A different (or previously unbound) identity must start with its own grant.
+  const previous = replace ? null : await store.get(userId);
+  await store.save(userId, { ...previous, ...tokens });
 }
 
 export async function restoreAllFromDB() {
@@ -119,7 +114,7 @@ export async function revokeGoogleTokens(tokens, { client = createOAuth2Client()
     ]);
     return true;
   } catch (err) {
-    console.warn('[auth] Could not revoke the Google token:', err.message);
+    logger.warn('services/auth:114', '[auth] Could not revoke the Google token:', err);
     return false;
   } finally {
     clearTimeout(timer);
@@ -130,8 +125,8 @@ export function getConnectedUserIds() {
   return tokenStore.connectedIds();
 }
 
-export function getAuthUrl(baseURLOverride, state = '') {
-  const opts = { access_type: 'offline', scope: SCOPES, prompt: 'consent' };
+export function getAuthUrl(baseURLOverride, state = '', capability = 'signin') {
+  const opts = { access_type: 'offline', scope: googleScopes(capability), prompt: 'consent', include_granted_scopes: true };
   if (state) opts.state = state;
   return createOAuth2Client(baseURLOverride).generateAuthUrl(opts);
 }

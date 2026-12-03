@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import OpenAI       from 'openai';
 import * as integrations from '../services/integrations.js';
@@ -143,7 +144,7 @@ router.post('/api/credentials/test/:service', requireAuth, credLimiter, async (r
         console.log(`[notion/test] Notion /search status=${meResp.status}`);
         if (!meResp.ok) {
           const e = await meResp.json().catch(() => ({}));
-          console.error('[notion/test] Notion error:', e);
+          logger.error('routes/credentials:146', '[notion/test] Notion error:', e);
           const diag = `Server received a key of ${cleanKey.length} characters. `;
           const hint = e.code === 'unauthorized' || meResp.status === 401
             ? 'Notion says the token is invalid. Try: notion.so/profile/integrations (new URL) or notion.so/my-integrations → open your integration → click "Show" next to the secret → copy it fresh. If this keeps failing, use "Save anyway" below.'
@@ -272,7 +273,7 @@ router.post('/api/credentials/test/:service', requireAuth, credLimiter, async (r
         return res.status(400).json({ ok: false, error: `Unknown service: ${service}` });
     }
   } catch (err) {
-    console.error(`[credentials/test/${service}]`, err.message);
+    logger.error('routes/credentials:275', `[credentials/test/${service}]`, err);
     return res.status(400).json({ ok: false, error: err.message });
   }
 });

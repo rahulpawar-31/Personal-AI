@@ -4,11 +4,13 @@ import express from 'express';
 
 process.env.JWT_SECRET = 'alert-routes-test-secret-32-characters-ok';
 
-const { default: alertsRoutes } = await import('../routes/alerts.js');
+const { createAlertsRouter } = await import('../routes/alerts.js');
+const { createAuthGuards } = await import('../middleware/auth.js');
+const alertsRoutes = createAlertsRouter(createAuthGuards({ findUser: async () => ({ id: 1, username: 'u', tokenVersion: 0, isActive: true }) }));
 const { signToken } = await import('../services/users.js');
 
-// Only the paths that never reach the database are exercised here (auth, the
-// webhook secret, request validation), so the test writes no state files.
+// Exercise real authentication against a synthetic account lookup; webhook
+// and validation paths do not write any account data.
 
 let server, base;
 const saved = {};

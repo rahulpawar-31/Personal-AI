@@ -1,3 +1,4 @@
+import { logger } from '../lib/secureLogger.js';
 import { Router } from 'express';
 import slack   from '../services/slack.js';
 import trello  from '../services/trello.js';
@@ -70,9 +71,9 @@ router.post('/api/content/approve', requireAuth, sendLimiter, async (req, res) =
         // be able to reach this server's own network.
         const hook = await postJson(webhookUrl, { content: edited, type });
         posted = hook.ok;
-        if (!hook.ok) console.error('[linkedin webhook] status:', hook.status);
+        if (!hook.ok) logger.error('routes/content:73', '[linkedin webhook] status:', hook.status);
       } catch (err) {
-        console.error('[linkedin webhook]', err instanceof OutboundUrlError ? `blocked: ${err.message}` : err.message);
+        logger.error('routes/content:75', '[linkedin webhook]', err instanceof OutboundUrlError ? `blocked: ${err.message}` : err);
       }
     }
   }

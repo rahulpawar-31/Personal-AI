@@ -1,3 +1,8 @@
+import { logger } from '../lib/secureLogger.js';
+import { GOOGLE_CAPABILITIES } from '../lib/googleScopes.js';
+import { linkVerifiedIdentity, recentlyAuthenticated } from '../lib/identityLink.js';
+import { dbLinkVerifiedGoogleIdentity } from '../services/db.js';
+import { refreshSessions } from '../services/refreshSessions.js';
 import { Router } from 'express';
 import auth        from '../services/auth.js';
 import * as userService from '../services/users.js';
@@ -32,6 +37,15 @@ function resolveRequestOrigin(req) {
 // nonce. Only the final browser-origin callback consumes it, after proxy forwarding.
 const oauthState = createOAuthState({ secret: userService.getJwtSecret, consumeNonce: dbConsumeOAuthNonce });
 
+router.get('/api/ready', async (req, res) => {
+  try {
+    const { getPool } = await import('../services/db.js');
+    const pool = getPool();
+    if (pool) await pool.query('SELECT 1');
+    res.json({ ok: true, revision: process.env.DEVOS_REVISION ?? null });
+  } catch { res.status(503).json({ ok: false }); }
+});
+
 // ─── Health ───────────────────────────────────────────────────────────────────
 
 router.get('/api/health', requireAuth, async (req, res) => {
@@ -59,11 +73,14 @@ router.get('/api/health', requireAuth, async (req, res) => {
 // ─── Google OAuth ─────────────────────────────────────────────────────────────
 
 router.get('/api/auth/google/init', requireAuth, (req, res) => {
+  if (!recentlyAuthenticated(req.user.authTime)) return res.status(403).json({ error: 'Sign in again before changing your Google connection' });
+  const capability = req.query.capability ?? 'read';
+  if (typeof capability !== 'string' || !Object.hasOwn(GOOGLE_CAPABILITIES, capability)) return res.status(400).json({ error: 'Unknown Google permission request' });
   const fromSettings = req.query.from === 'settings';
   const origin = resolveRequestOrigin(req) ?? frontendURL();
   const callbackOrigin = publicOrigin() ?? origin;
-  const state  = oauthState.issue({ mode: 'connect', uid: req.user.userId, fromSettings, origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
-  res.json({ url: auth.getAuthUrl(callbackOrigin, state) });
+  const state  = oauthState.issue({ mode: 'connect', uid: req.user.userId, authTime: req.user.authTime, tv: req.account.tokenVersion ?? 0, previousGoogleId: req.account.googleId ?? null, fromSettings, origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
+  res.json({ url: auth.getAuthUrl(callbackOrigin, state, capability) });
 });
 
 router.get('/api/auth/google/signin', (req, res) => {
@@ -85,7 +102,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
   const callbackOrigin = state?.callbackOrigin ?? redirectBase;
 
   if (!state || !originAllowed || !isAllowedOrigin(callbackOrigin)) {
-    console.warn('[auth/google/callback] invalid or expired OAuth state — possible CSRF attempt or a stale/reused link');
+    logger.warn('routes/auth:95', '[auth/google/callback] invalid or expired OAuth state — possible CSRF attempt or a stale/reused link');
     return res.redirect(`${redirectBase}/?auth_error=google_failed&detail=invalid_state`);
   }
 
@@ -122,19 +139,19 @@ router.get('/api/auth/google/callback', async (req, res) => {
         // (or creates), so it must be one Google has verified. See lib/googleProfile.js.
         const email = trustedGoogleEmail(profile.data);
         if (!email) {
-          console.warn('[auth/google/callback] rejected sign-in: Google did not return a verified email');
+          logger.warn('routes/auth:132', '[auth/google/callback] rejected sign-in: Google did not return a verified email');
           return res.redirect(`${redirectBase}/?auth_error=email_not_verified`);
         }
         const existing = await userService.dbFindByEmail(email);
         if (existing) {
-          await userService.dbLinkGoogleId(existing.id, googleId);
-          user = existing;
+          // An editable or provisioned contact email is not proof of account ownership.
+          return res.redirect(`${redirectBase}/?auth_error=signup_disabled`);
         } else if (!userService.isSignupAllowed('', process.env.OWNER_USERNAME)) {
           // Same P0 gate as password signup (server/services/users.js
           // createUser) — no existing account matched this Google identity,
           // so this would silently provision a brand-new account. In
           // production (OWNER_USERNAME set) that's not allowed.
-          console.warn(`[auth/google/callback] rejected new-account provisioning via Google for unrecognized email (${email}) — signups are invite-only in production`);
+          logger.warn('routes/auth:144', `[auth/google/callback] rejected new-account provisioning via Google for unrecognized email (${email}) — signups are invite-only in production`);
           return res.redirect(`${redirectBase}/?auth_error=signup_disabled`);
         } else {
           const base = (email.split('@')[0] ?? name).replace(/\W/g, '').slice(0, 28) || 'user';
@@ -156,21 +173,28 @@ router.get('/api/auth/google/callback', async (req, res) => {
         }
       }
 
-      await auth.saveTokens(tokens, user.id);
+      if (user.isActive === false || user.is_active === false) return res.redirect(`${redirectBase}/?auth_error=google_failed`);
+      // Identity-only sign-in never replaces the separate integration grant.
       const jwtUser = { id: user.id, username: user.username, tokenVersion: userService.tokenVersionOf(user) };
-      userService.setRefreshCookie(res, jwtUser);
+      await userService.setRefreshCookie(res, jwtUser);
       return res.redirect(`${redirectBase}/?google_signed_in=true`);
     }
 
     const userId = typeof state.uid === 'number' ? state.uid : null;
     if (!userId) {
-      console.error('[auth/google/callback] missing uid in OAuth state');
+      logger.error('routes/auth:175', '[auth/google/callback] missing uid in OAuth state');
       return res.redirect(`${redirectBase}/?auth_error=google_failed`);
     }
-    await auth.saveTokens(tokens, userId);
+    const account = await userService.getUserById(userId);
+    if (!account || account.isActive === false || userService.tokenVersionOf(account) !== state.tv) throw new Error('Session ended');
+    client.setCredentials(tokens);
+    const { google: googleapis } = await import('googleapis');
+    const profile = await googleapis.oauth2({ version: 'v2', auth: client }).userinfo.get();
+    await linkVerifiedIdentity({ userId, profile: profile.data, authTime: state.authTime, expectedGoogleId: state.previousGoogleId }, { linkVerifiedGoogleIdentity: dbLinkVerifiedGoogleIdentity });
+    await auth.saveTokens(tokens, userId, { replace: account.googleId !== profile.data.id });
     res.redirect(`${redirectBase}${googleReturnPath({ fromSettings: state.fromSettings })}`);
   } catch (err) {
-    console.error('[auth/google/callback] OAuth exchange failed');
+    logger.error('routes/auth:187', '[auth/google/callback] OAuth exchange failed');
     // A fixed code, never err.message: the redirect URL is visible in the
     // browser and is rendered as text on the sign-in page, so raw error text
     // would leak internals and let a crafted link show arbitrary wording.
@@ -212,7 +236,7 @@ router.post('/api/auth/signup', authLimiter, async (req, res) => {
     const { username, password, email } = req.body;
     const user  = await userService.createUser(username, password, email);
     const token = userService.signToken(user);
-    userService.setRefreshCookie(res, user);
+    await userService.setRefreshCookie(res, user);
     res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role ?? null } });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -224,14 +248,14 @@ router.post('/api/auth/login', authLimiter, loginAccountLimiter, async (req, res
     const { username, password } = req.body;
     const user  = await userService.loginUser(username, password);
     const token = userService.signToken(user);
-    userService.setRefreshCookie(res, user);
+    await userService.setRefreshCookie(res, user);
     res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role ?? null } });
   } catch (err) {
     // Only a real credential failure is a 401 (and counts against the account's
     // limit). A server-side failure, such as a database outage, is a 503 with a
     // fixed message, so it neither locks anyone out nor leaks internals.
     const status = userService.loginFailureStatus(err);
-    if (status !== 401) console.error('[auth/login] sign-in failed on the server:', err.message);
+    if (status !== 401) logger.error('routes/auth:248', '[auth/login] sign-in failed on the server:', err);
     res.status(status).json({ error: status === 401 ? err.message : 'Sign-in is temporarily unavailable. Please try again in a moment.' });
   }
 });
@@ -240,43 +264,30 @@ router.post('/api/auth/login', authLimiter, loginAccountLimiter, async (req, res
 // The httpOnly refresh cookie is sent automatically by the browser.
 router.post('/api/auth/refresh', authLimiter, async (req, res) => {
   const rt = req.cookies?.refresh_token;
-  if (!rt) return res.status(401).json({ error: 'No refresh token' });
-  let payload;
   try {
-    payload = userService.verifyToken(rt);
-    if (payload.type !== 'refresh') return res.status(401).json({ error: 'Invalid token type' });
+    const session = await refreshSessions.find(rt);
+    if (!session) {
+      userService.clearRefreshCookie(res);
+      return res.status(401).json({ error: 'Session ended — please sign in again' });
+    }
+    const account = await userService.getUserById(session.userId);
+    if (!account || account.isActive === false || userService.tokenVersionOf(account) !== session.version) {
+      userService.clearRefreshCookie(res);
+      return res.status(401).json({ error: 'Session ended — please sign in again' });
+    }
+    const rotated = await refreshSessions.rotate(rt);
+    if (rotated.status === 'concurrent') return res.status(409).json({ error: 'Session refresh in progress — retry shortly' });
+    if (rotated.status !== 'ok') {
+      if (rotated.status === 'reused') await userService.endSessions(account.id);
+      userService.clearRefreshCookie(res);
+      return res.status(401).json({ error: 'Session ended — please sign in again' });
+    }
+    const user = { id: account.id, username: account.username, tokenVersion: userService.tokenVersionOf(account), authTime: Math.floor((new Date(session.expiresAt).getTime() - 30 * 24 * 60 * 60 * 1000) / 1000) };
+    await userService.setRefreshCookie(res, user, rotated);
+    res.json({ token: userService.signToken(user) });
   } catch {
-    userService.clearRefreshCookie(res);
-    return res.status(401).json({ error: 'Refresh token expired — please log in again' });
+    res.status(503).json({ error: 'Session refresh temporarily unavailable' });
   }
-
-  // The cookie outlives the account: a deleted or deactivated user must not
-  // be able to mint new access tokens for the rest of its 30 days.
-  let account;
-  try {
-    account = await userService.getUserById(payload.userId);
-  } catch (err) {
-    // A failed lookup says nothing about the account. Keep the cookie so the
-    // user isn't signed out by a database blip; the client retries later.
-    console.error('[auth/refresh] account lookup failed:', err.message);
-    return res.status(503).json({ error: 'Temporarily unavailable — please try again' });
-  }
-  if (!account || account.isActive === false) {
-    userService.clearRefreshCookie(res);
-    return res.status(401).json({ error: 'Refresh token expired — please log in again' });
-  }
-
-  // Logout and a password change raise the account's number, which ends the
-  // sessions that were signed in before.
-  if (!userService.refreshTokenIsCurrent(payload, account)) {
-    userService.clearRefreshCookie(res);
-    return res.status(401).json({ error: 'Session ended — please log in again' });
-  }
-
-  const user  = { id: account.id, username: account.username, tokenVersion: account.tokenVersion };
-  const token = userService.signToken(user);
-  userService.setRefreshCookie(res, user); // rotate the cookie
-  res.json({ token });
 });
 
 // Ends the session on the server as well as in the browser. The refresh cookie
@@ -291,24 +302,20 @@ router.post('/api/auth/logout', logoutLimiter, async (req, res) => {
     try {
       revoked = (await userService.endSessions(userId)) !== null;
     } catch (err) {
-      console.error('[auth/logout] could not end sessions:', err.message);
+      logger.error('routes/auth:295', '[auth/logout] could not end sessions:', err);
     }
   }
   res.json({ ok: true, revoked });
 });
 
-router.get('/api/users/me', async (req, res) => {
-  const auth_header = req.headers.authorization;
-  if (!auth_header?.startsWith('Bearer ')) return res.status(401).json({ error: 'No token' });
+router.get('/api/users/me', requireAuth, async (req, res) => {
   try {
-    const payload = userService.verifyAccessToken(auth_header.slice(7));
-    const user    = await userService.getUserById(payload.userId);
-    if (!user) return res.status(404).json({ error: 'User not found' });
     const { dbIsAdmin } = await import('../services/db.js');
-    const isAdmin = await dbIsAdmin(payload.userId);
+    const isAdmin = await dbIsAdmin(req.user.userId);
+    const user = req.account;
     res.json({ id: user.id, username: user.username, email: user.email, isAdmin, role: user.role ?? null });
   } catch {
-    res.status(401).json({ error: 'Invalid or expired token' });
+    res.status(503).json({ error: 'Account temporarily unavailable' });
   }
 });
 

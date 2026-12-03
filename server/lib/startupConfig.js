@@ -1,3 +1,4 @@
+import { productionEncryptionProblem } from './secretStrength.js';
 // server/lib/startupConfig.js
 // Fail-closed startup checks. In production a missing or weak setting must stop
 // the process, because each development fallback (a throwaway JWT secret, the
@@ -18,6 +19,8 @@ const PLACEHOLDER_JWT = /change.?me|your.?secret|placeholder|example|password|se
 export function productionConfigProblems(env = process.env) {
   if (!isProduction(env)) return [];
   const problems = [];
+  const encryptionProblem = productionEncryptionProblem(env);
+  if (encryptionProblem) problems.push(encryptionProblem);
   const jwt = env.JWT_SECRET ?? '';
   if (jwt.length < MIN_JWT_SECRET_LENGTH) {
     problems.push(`JWT_SECRET must be set to at least ${MIN_JWT_SECRET_LENGTH} characters`);
