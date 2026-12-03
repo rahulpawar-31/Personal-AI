@@ -371,3 +371,19 @@ call-site/diagnostic ids and status codes for debugging, not raw provider object
 Existing logs and tracing history are not retroactively scrubbed; apply retention
 and access controls to those stores separately. Do not add credential-bearing
 free text to event identifiers (events in source are constants).
+
+## Production encryption secret strength (#451)
+
+Both early encryption initialization and startup validation now reject missing,
+short (<32 characters), repetitive (<10 distinct characters) or obvious placeholder
+current secrets in production. Generate a new value with `openssl rand -hex 32`;
+these checks reject obvious weakness but cannot prove random generation. No
+secret value is printed. Development fixtures remain supported.
+
+Before upgrading a deployment with a weak existing secret, set a strong new
+`ENCRYPTION_SECRET` and retain the old value as `ENCRYPTION_SECRET_PREVIOUS`.
+Previous secrets deliberately remain readable during migration even if weaker.
+Use the existing Admin re-encryption flow, confirm no old values remain, then
+remove the previous secret. Simply replacing the current secret without keeping
+the old one makes existing credentials unreadable. Back up encrypted data and
+store secrets separately before changing them.

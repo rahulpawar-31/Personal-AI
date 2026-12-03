@@ -7,6 +7,7 @@ const complete = {
   JWT_SECRET: 'f3a9c1e7b5d20486a1c3e5f70b92d4c8',
   DATABASE_URL: 'postgresql://example/db',
   OWNER_USERNAME: 'owner',
+  ENCRYPTION_SECRET: 'f3a9c1e7b5d20486a1c3e5f70b92d4c8',
 };
 
 test('a complete production config has no problems', () => {
@@ -19,7 +20,7 @@ test('outside production nothing is required', () => {
 });
 
 test('production reports each missing or weak setting', () => {
-  assert.equal(productionConfigProblems({ NODE_ENV: 'production' }).length, 3);
+  assert.equal(productionConfigProblems({ NODE_ENV: 'production' }).length, 4);
   assert.match(productionConfigProblems({ ...complete, JWT_SECRET: 'short' })[0], /JWT_SECRET/);
   assert.match(productionConfigProblems({ ...complete, DATABASE_URL: '  ' })[0], /DATABASE_URL/);
   assert.match(productionConfigProblems({ ...complete, OWNER_USERNAME: '' })[0], /OWNER_USERNAME/);
