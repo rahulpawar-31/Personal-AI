@@ -494,3 +494,12 @@ empty replies, while Render logs and the production key are unavailable here.
 Keep #415 open for live timing and cause confirmation. VPS credentials and
 environment protections are still absent, so #374, #443 and #453 retain their
 live-account and staging verification steps.
+
+Read-only public checks found both API and frontend-proxied readiness healthy,
+but neither identified the running revision. Readiness now falls back to Render's
+documented RENDER_GIT_COMMIT when no explicit VPS revision is set, and emits only
+a full hexadecimal commit SHA (invalid metadata returns null). The Render
+Blueprint now checks /api/ready, including database availability, instead of the
+homepage. Three HTTP regressions cover Render metadata, explicit VPS precedence
+and invalid values. Confirm the reported SHA against successful main CI after
+deployment; no private hosting settings were changed here.

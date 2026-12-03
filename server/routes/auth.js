@@ -42,7 +42,8 @@ router.get('/api/ready', async (req, res) => {
     const { getPool } = await import('../services/db.js');
     const pool = getPool();
     if (pool) await pool.query('SELECT 1');
-    res.json({ ok: true, revision: process.env.DEVOS_REVISION ?? null });
+    const revision = process.env.DEVOS_REVISION ?? process.env.RENDER_GIT_COMMIT;
+    res.json({ ok: true, revision: /^[a-f0-9]{40}$/.test(revision ?? '') ? revision : null });
   } catch { res.status(503).json({ ok: false }); }
 });
 
