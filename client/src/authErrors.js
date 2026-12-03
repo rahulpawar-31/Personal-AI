@@ -14,7 +14,11 @@ export function authErrorMessage(params) {
   if (code === 'google_failed') {
     return DETAIL_MESSAGES[params.get('detail')] ?? 'Google sign-in failed. Please try again.';
   }
-  if (code === 'signup_disabled') return 'Signups are currently invite-only.';
+  // Sent for an unknown Google account and for one that was never linked to an
+  // existing account. One message for both, so it doesn't reveal which.
+  if (code === 'signup_disabled') {
+    return "This Google account can't be used to sign in. If you already have an account, sign in with your username and password, then connect Google in Settings. New signups may be invite-only.";
+  }
   if (code === 'email_not_verified') {
     return "Google didn't confirm your email address, so you can't sign in with it. Verify the email on your Google account and try again.";
   }
