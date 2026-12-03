@@ -14,6 +14,7 @@ async function fixture(t, overrides = {}) {
     ...createAuthGuards({ findUser: async id => ({ id, username: `user-${id}`, tokenVersion: 0, isActive: true }) }),
     listActions: (...args) => store.listPendingActions(...args), getAction: (...args) => store.getPendingAction(...args),
     transition: (...args) => store.transitionPendingAction(...args),
+    recover: (...args) => store.recoverPendingActions(...args),
     getUserCreds: async uid => { credentialUsers.push(uid); return { GITHUB_TOKEN: 'synthetic-owner-token' }; },
     executeAction: async (...args) => { calls.push(args); await new Promise(resolve => setTimeout(resolve, 20)); return { ok: true }; },
     memory: { recordApprovedDraft: async () => {}, logActivity: async () => {} }, ...overrides,
@@ -78,4 +79,88 @@ test('credential failures are finalized safely and do not expose provider secret
   assert.doesNotMatch(await response.text(), /synthetic-secret/);
   assert.equal((await f.store.getPendingAction(7, row.id)).status, 'error');
   assert.deepEqual(f.calls, []);
+});
+
+test('abandoned processing is visible as unknown with reviewed params and cannot execute again', async t => {
+  const f = await fixture(t, { now: () => Date.now() + 20 * 60_000 });
+  const row = await f.store.createPendingAction(7, 'add_task', { title: 'Original' });
+  await f.store.transitionPendingAction(7, row.id, 'pending', 'processing', null, { title: 'Reviewed' });
+  const visible = await (await f.request(7, 'GET', '/api/actions/pending')).json();
+  assert.equal(visible[0].status, 'unknown');
+  assert.equal(visible[0].executionParams.title, 'Reviewed');
+  assert.ok(visible[0].processingStartedAt);
+  assert.deepEqual(await (await f.request(99, 'GET', '/api/actions/pending')).json(), []);
+  assert.equal((await f.request(99, 'GET', `/api/actions/${row.id}`)).status, 404);
+  assert.equal((await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {})).status, 409);
+  assert.deepEqual(f.calls, []);
+});
+
+test('provider exception becomes unknown; user reconciliation records a checked outcome without executing', async t => {
+  let executed = 0;
+  const f = await fixture(t, { executeAction: async () => { executed += 1; throw new Error('synthetic-provider-secret'); } });
+  const row = await f.store.createPendingAction(7, 'send_email', { to: 'owner@example.test', body: 'Reviewed' });
+  const response = await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {});
+  assert.equal(response.status, 202);
+  const result = await response.json();
+  assert.equal(result.outcomeUnknown, true);
+  assert.doesNotMatch(JSON.stringify(result), /synthetic-provider-secret/);
+  assert.equal((await f.request(99, 'POST', `/api/actions/${row.id}/reconcile`, { outcome: 'completed' })).status, 404);
+  assert.equal((await f.request(7, 'POST', `/api/actions/${row.id}/reconcile`, { outcome: 'retry' })).status, 400);
+  assert.equal((await f.request(7, 'POST', `/api/actions/${row.id}/reconcile`, { outcome: 'completed' })).status, 200);
+  const saved = await f.store.getPendingAction(7, row.id);
+  assert.equal(saved.status, 'approved');
+  assert.deepEqual(saved.result, { reconciled: true, reportedByUser: true, completed: true });
+  assert.equal(executed, 1);
+  assert.equal((await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {})).status, 409);
+});
+
+test('execution timeout is unknown and a late receipt can finalize without a second side effect', async t => {
+  let complete, executed = 0;
+  const f = await fixture(t, { executionTimeoutMs: 10, executeAction: () => {
+    executed += 1;
+    return new Promise(resolve => { complete = resolve; });
+  } });
+  const row = await f.store.createPendingAction(7, 'add_task', { title: 'Slow task' });
+  const response = await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {});
+  assert.equal(response.status, 202);
+  assert.equal((await f.store.getPendingAction(7, row.id)).status, 'unknown');
+  complete({ id: 'provider-task-id', ok: true });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const status = await (await f.request(7, 'GET', `/api/actions/${row.id}`)).json();
+  assert.equal(status.status, 'approved');
+  assert.equal(status.result.id, 'provider-task-id');
+  assert.equal(executed, 1);
+});
+
+test('a failed completion write preserves the external receipt for recovery and never suggests a safe retry', async t => {
+  const f = await fixture(t, { transition: (...args) => {
+    if (args[3] === 'approved') throw new Error('Database unavailable');
+    return f.store.transitionPendingAction(...args);
+  } });
+  const row = await f.store.createPendingAction(7, 'add_task', { title: 'Created externally' });
+  const response = await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {});
+  assert.equal(response.status, 202);
+  const body = await response.json();
+  assert.equal(body.outcomeUnknown, true);
+  assert.deepEqual(body.receipt, { ok: true });
+  const saved = await f.store.getPendingAction(7, row.id);
+  assert.equal(saved.status, 'unknown');
+  assert.deepEqual(saved.result.receipt, { ok: true });
+  assert.equal((await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {})).status, 409);
+  assert.equal(f.calls.length, 1);
+});
+
+test('a late receipt preserves a prior user check as evidence and records actual completion', async t => {
+  let complete;
+  const f = await fixture(t, { executionTimeoutMs: 5, executeAction: () => new Promise(resolve => { complete = resolve; }) });
+  const row = await f.store.createPendingAction(7, 'add_task', { title: 'Slow task' });
+  assert.equal((await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {})).status, 202);
+  assert.equal((await f.request(7, 'POST', `/api/actions/${row.id}/reconcile`, { outcome: 'not_completed' })).status, 200);
+  complete({ id: 'late-provider-task' });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const saved = await f.store.getPendingAction(7, row.id);
+  assert.equal(saved.status, 'approved');
+  assert.equal(saved.result.completed, false, 'the earlier user check is preserved');
+  assert.equal(saved.result.actualCompleted, true, 'provider evidence records later completion');
+  assert.equal(saved.result.lateReceipt.id, 'late-provider-task');
 });

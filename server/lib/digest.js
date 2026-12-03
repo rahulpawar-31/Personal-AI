@@ -1,5 +1,6 @@
 import { logger } from './secureLogger.js';
 import cron     from 'node-cron';
+import { randomUUID } from 'node:crypto';
 import auth     from '../services/auth.js';
 import gmail    from '../services/gmail.js';
 import calendar from '../services/calendar.js';
@@ -9,7 +10,8 @@ import trello   from '../services/trello.js';
 import slack    from '../services/slack.js';
 import content  from '../services/content.js';
 import { getUserCreds, notionReady } from './creds.js';
-import { dbListUsers, dbListBriefPrefs, dbClaimBrief, dbClaimCalendarCheck, dbSaveDigest, dbGetDigest } from '../services/db.js';
+import { dbListUsers, dbListBriefPrefs, dbClaimBriefAttempt, dbTransitionBriefAttempt, dbRecoverBriefAttempt, dbSaveBriefAttemptDigest, dbClaimCalendarCheck, dbSaveDigest, dbGetDigest } from '../services/db.js';
+import { ABANDONED_EXECUTION_MS, executionTimeout } from './executionRecovery.js';
 import { dueBriefDate, effectiveSettings } from './briefSchedule.js';
 import { runDueWrapups } from './wrapup.js';
 import { runDueAlerts } from './alerts.js';
@@ -92,15 +94,25 @@ export async function getLatestDigest(userId) {
 const defaultBriefDeps = {
   listUsers: dbListUsers,
   listPrefs: dbListBriefPrefs,
-  claim:     dbClaimBrief,
-  run:       runDigest,
+  claim:     dbClaimBriefAttempt,
+  transition: dbTransitionBriefAttempt,
+  recover: dbRecoverBriefAttempt,
+  run:       (userId, options) => _runDigest(userId, options),
+  save:      dbSaveBriefAttemptDigest,
+  prepare: async userId => {
+    const creds = await getUserCreds(userId);
+    if (!creds.SLACK_BOT_TOKEN || !creds.SLACK_USER_ID) throw new Error('Slack is not connected');
+    return creds;
+  },
+  send: (digest, creds) => slack.sendDigest(digest, creds),
 };
 
 // Sends the morning brief to every user whose chosen local time has just
 // passed. Users come from the database (not the Google token files), so someone
-// with Slack or Notion but no Google still gets one. Each user is claimed for
-// their local date before the digest runs, so a restart or an overlapping tick
-// cannot send a second brief that day. Returns the ids that were sent a brief.
+// with Slack or Notion but no Google still gets one. Each user claims a fenced
+// generation attempt. Only confirmed delivery (or a saved app-only brief)
+// records the day as complete. Uncertain delivery never automatically resends.
+// Returns the ids that completed in this tick.
 export async function runDueBriefs({ now = new Date(), deps = defaultBriefDeps } = {}) {
   const [users, prefRows] = await Promise.all([deps.listUsers(), deps.listPrefs()]);
   const prefsById = new Map(prefRows.map(row => [String(row.userId), row]));
@@ -108,20 +120,57 @@ export async function runDueBriefs({ now = new Date(), deps = defaultBriefDeps }
   const due = [];
   for (const user of users) {
     if (user.isActive === false) continue;
-    const row  = prefsById.get(String(user.id));
-    const prefs = effectiveSettings(row);
-    if (!prefs.enabled) continue;
-    const date = dueBriefDate({ now, time: prefs.time, timezone: prefs.timezone, lastSentDate: row?.lastSentDate });
-    if (!date) continue;
-    if (!(await deps.claim(user.id, date))) continue;
-    due.push({ userId: user.id, sendToSlack: prefs.channel === 'slack' });
+    try {
+      const row  = prefsById.get(String(user.id));
+      const prefs = effectiveSettings(row);
+      if (!prefs.enabled) continue;
+      const date = dueBriefDate({ now, time: prefs.time, timezone: prefs.timezone, lastSentDate: row?.lastSentDate });
+      if (!date) continue;
+      const startedAt = now.toISOString();
+      const cutoff = new Date(now.getTime() - ABANDONED_EXECUTION_MS).toISOString();
+      await deps.recover(user.id, cutoff);
+      const attempt = { id: randomUUID(), date, status: 'building', startedAt, updatedAt: startedAt };
+      if (!(await deps.claim(user.id, attempt, cutoff))) continue;
+      due.push({ userId: user.id, attempt, sendToSlack: prefs.channel === 'slack' });
+    } catch (error) { logger.error('brief.claim.failed', error); }
   }
 
   // Users in the same tick are independent; one failing must not stop the rest.
-  await Promise.allSettled(due.map(({ userId, sendToSlack }) =>
-    deps.run(userId, { sendToSlack }).catch(err => logger.error('lib/digest:128', `[cron/brief] user ${userId}:`, err))
-  ));
-  return due.map(d => d.userId);
+  const completed = await Promise.allSettled(due.map(async ({ userId, attempt, sendToSlack }) => {
+    const move = (from, to, patch = {}) => deps.transition(userId, attempt.id, from, to, { updatedAt: now.toISOString(), ...patch });
+    let digest, creds;
+    try {
+      // Generation may retry safely: the Slack write happens only below, after
+      // its own persisted transition. Persisting the digest must succeed first.
+      digest = await executionTimeout(deps.run(userId, { sendToSlack: false }));
+      if (!(await deps.save(userId, attempt.id, digest))) return null;
+      if (sendToSlack) creds = await deps.prepare(userId);
+    } catch (error) {
+      logger.error('brief.build.failed', error);
+      await move('building', 'retryable_error', { error: 'The brief was not delivered. It will retry during the morning delivery window.' });
+      return null;
+    }
+    if (!sendToSlack) return await move('building', 'complete') ? userId : null;
+    if (!(await move('building', 'sending'))) return null; // stale worker lost its claim
+    const delivery = Promise.resolve().then(() => deps.send(digest, creds));
+    try {
+      const receipt = await executionTimeout(delivery);
+      if (!receipt) throw new Error('No Slack delivery receipt');
+      return await move('sending', 'complete', { receipt }) ? userId : null;
+    } catch (error) {
+      logger.error('brief.delivery.unknown', error);
+      await move('sending', 'unknown', { error: 'Delivery could not be confirmed. Check Slack before sending again.' });
+      if (error.code === 'EXECUTION_TIMEOUT') delivery.then(async receipt => {
+        if (!receipt) return;
+        if (!(await move('unknown', 'complete', { receipt }))) {
+          await move('not_delivered', 'complete', { lateReceipt: receipt, actualDelivered: true });
+        }
+      }).catch(error => logger.warn('brief.late_receipt.failed', error));
+      return null;
+    }
+  }));
+  for (const outcome of completed) if (outcome.status === 'rejected') logger.error('brief.state.failed', outcome.reason);
+  return completed.filter(r => r.status === 'fulfilled' && r.value !== null).map(r => r.value);
 }
 
 export const CALENDAR_CHECK_TIME = '07:00';

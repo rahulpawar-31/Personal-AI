@@ -36,7 +36,7 @@ const PENDING_ACTION_LABELS = {
 };
 
 function pendingActionSummary(item) {
-  const p = item.params || {};
+  const p = item.executionParams || item.params || {};
   const inRepo  = p.repo ? ` in ${p.repo}` : '';
   const issueRef = `#${p.taskId}${inRepo}`;
   switch (item.actionType) {
@@ -61,40 +61,54 @@ function pendingActionSummary(item) {
   }
 }
 
-function PendingActionCard({ item, onResolved }) {
+function PendingActionCard({ item, onResolved, onRefresh }) {
   const [busy, setBusy] = useState(false);
 
-  async function act(path) {
+  async function act(path, body) {
     setBusy(true);
     try {
-      const r = await apiFetch(`/api/actions/${item.id}/${path}`, { method: 'POST' });
+      const r = await apiFetch(`/api/actions/${item.id}/${path}`, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || 'Failed');
-      toast(path === 'approve' ? 'Action approved' : 'Action rejected', 'success');
-      onResolved(item.id);
+      if (d.outcomeUnknown) {
+        toast(d.error, 'error');
+        onRefresh();
+      } else {
+        toast(d.error || (path === 'approve' ? 'Action completed' : path === 'reconcile' ? 'Checked outcome saved' : 'Action rejected'), d.error ? 'error' : 'success');
+        onResolved(item.id);
+      }
     } catch (e) {
       toast(e.message, 'error');
+      onRefresh();
     } finally {
       setBusy(false);
     }
   }
 
   const label = PENDING_ACTION_LABELS[item.actionType] ?? item.actionType.replace(/_/g, ' ');
+  const waiting = item.status === 'processing';
+  const unknown = item.status === 'unknown';
 
   return (
     <div style={{ border: '1px solid var(--border)', background: 'var(--tag-success-bg)', borderRadius: 10, padding: '10px 14px', marginBottom: 8 }}>
       <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>
-        About to <strong>{label}</strong> — confirm?
+        {waiting ? <>Working on: <strong>{label}</strong></> : unknown ? <>Outcome unconfirmed: <strong>{label}</strong></> : <>About to <strong>{label}</strong> — confirm?</>}
       </div>
       <div style={{ fontSize: 13, marginBottom: 8, wordBreak: 'break-word' }}>{pendingActionSummary(item)}</div>
-      <div style={{ display: 'flex', gap: 8 }}>
+      {(waiting || unknown) && <p role="status" style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--muted)', margin: '0 0 8px' }}>
+        {waiting ? 'This action is processing. It cannot be approved again.' : 'This request may still finish later. Check the connected service and wait for it to settle before marking an outcome or making another request. Nothing will run again automatically.'}
+      </p>}
+      {unknown ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button onClick={() => act('reconcile', { outcome: 'completed' })} disabled={busy} style={{ fontSize: 12, padding: '6px 10px' }}>I checked: completed</button>
+        <button onClick={() => act('reconcile', { outcome: 'not_completed' })} disabled={busy} style={{ fontSize: 12, padding: '6px 10px' }}>I checked: not completed</button>
+      </div> : waiting ? null : <div style={{ display: 'flex', gap: 8 }}>
         <button onClick={() => act('approve')} disabled={busy} className="primary" style={{ fontSize: 12, padding: '6px 14px' }}>
           {busy ? 'Working…' : 'Approve'}
         </button>
         <button onClick={() => act('reject')} disabled={busy} style={{ fontSize: 12, padding: '6px 10px' }}>
           Reject
         </button>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -185,7 +199,11 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
     } catch { /* ignore — non-critical */ }
   }
 
-  useEffect(() => { refreshPending(); }, []);
+  useEffect(() => {
+    refreshPending();
+    const timer = setInterval(refreshPending, 15_000);
+    return () => clearInterval(timer);
+  }, [user?.id]);
 
   // A question handed over from another page lands in the input, ready to send.
   useEffect(() => {
@@ -581,6 +599,7 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
               key={item.id}
               item={item}
               onResolved={id => setPending(p => p.filter(x => x.id !== id))}
+              onRefresh={refreshPending}
             />
           ))}
         </div>

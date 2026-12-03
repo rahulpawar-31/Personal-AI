@@ -138,6 +138,8 @@ export async function initDB() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (user_id, request_id)
       )`);
+      await pool.query(`ALTER TABLE pending_actions ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMPTZ`);
+      await pool.query(`ALTER TABLE pending_actions ADD COLUMN IF NOT EXISTS execution_params JSONB`);
 
       // ── Morning brief: per-user settings plus the date of the last brief sent
       // (the once-a-day guard), and the latest digest so it survives a restart.
@@ -158,6 +160,7 @@ export async function initDB() {
       await pool.query(`ALTER TABLE user_brief_prefs ADD COLUMN IF NOT EXISTS wrapup_enabled BOOLEAN NOT NULL DEFAULT FALSE`);
       await pool.query(`ALTER TABLE user_brief_prefs ADD COLUMN IF NOT EXISTS wrapup_time TEXT NOT NULL DEFAULT '17:30'`);
       await pool.query(`ALTER TABLE user_brief_prefs ADD COLUMN IF NOT EXISTS last_wrapup_date TEXT`);
+      await pool.query(`ALTER TABLE user_brief_prefs ADD COLUMN IF NOT EXISTS brief_attempt JSONB`);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS user_wrapups (
           user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -278,6 +281,10 @@ export async function dbGetBriefPrefs(userId)                 { return briefStor
 export async function dbSaveBriefPrefs(userId, patch)         { return briefStore.savePrefs(userId, patch); }
 export async function dbListBriefPrefs()                      { return briefStore.listPrefs(); }
 export async function dbClaimBrief(userId, date)              { return briefStore.claimBrief(userId, date); }
+export async function dbClaimBriefAttempt(userId, attempt, cutoffISO) { return briefStore.claimBriefAttempt(userId, attempt, cutoffISO); }
+export async function dbTransitionBriefAttempt(userId, attemptId, from, to, patch) { return briefStore.transitionBriefAttempt(userId, attemptId, from, to, patch); }
+export async function dbRecoverBriefAttempt(userId, cutoffISO) { return briefStore.recoverBriefAttempt(userId, cutoffISO); }
+export async function dbSaveBriefAttemptDigest(userId, attemptId, digest) { return briefStore.saveBriefAttemptDigest(userId, attemptId, digest); }
 export async function dbClaimCalendarCheck(userId, date)      { return briefStore.claimCalendarCheck(userId, date); }
 export async function dbClaimWrapup(userId, date)             { return briefStore.claimWrapup(userId, date); }
 export async function dbReleaseWrapup(userId, date)           { return briefStore.releaseWrapup(userId, date); }
@@ -301,9 +308,10 @@ export async function dbCreatePendingAction(userId, actionType, params, sourceMe
 }
 export async function dbGetPendingAction(userId, id)          { return pendingActionStore.getPendingAction(userId, id); }
 export async function dbListPendingActions(userId, status = 'pending') { return pendingActionStore.listPendingActions(userId, status); }
-export async function dbTransitionPendingAction(userId, id, fromStatus, toStatus, result = null) {
-  return pendingActionStore.transitionPendingAction(userId, id, fromStatus, toStatus, result);
+export async function dbTransitionPendingAction(userId, id, fromStatus, toStatus, result = null, executionParams = null) {
+  return pendingActionStore.transitionPendingAction(userId, id, fromStatus, toStatus, result, executionParams);
 }
+export async function dbRecoverPendingActions(userId, cutoffISO) { return pendingActionStore.recoverPendingActions(userId, cutoffISO); }
 
 // ─── Alerts (VIP mail, review requests) ───────────────────────────────────────
 
