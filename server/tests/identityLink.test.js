@@ -25,3 +25,15 @@ test('an identity cannot be linked to two accounts or changed concurrently', asy
   assert.equal((await store.findById(b.id)).googleId, null);
   await linkVerifiedIdentity({ ...input, expectedGoogleId: 'google-a' }, store);
 });
+
+test('concurrent Google account creation cannot duplicate an identity in the development store', async () => {
+  const store = createInMemoryUserStore();
+  const profile = { email: 'same@example.test', googleId: 'same-google-id' };
+  const results = await Promise.allSettled([
+    store.createGoogleUser({ ...profile, username: 'first' }),
+    store.createGoogleUser({ ...profile, username: 'second' }),
+  ]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal((await store.listUsers()).length, 1);
+  await assert.rejects(store.createGoogleUser({ username: 'third', email: 'SAME@EXAMPLE.TEST', googleId: 'different-google-id' }), /already linked/);
+});

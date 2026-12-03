@@ -427,3 +427,8 @@ staging/rollback drill and configured production-environment protections remain
 operational acceptance items. #374 and #415 retain their previously documented
 live-account/provider-log requirements. The first batch is PR #454; this batch
 builds on it and must be reviewed/merged in that order.
+
+Final identity-store review also verifies that concurrent development Google
+account creation cannot duplicate a Google id or normalized email, matching the
+production identity uniqueness boundary. This additional targeted regression
+passes (511 server tests in total after inclusion).

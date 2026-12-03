@@ -214,6 +214,9 @@ function createArrayBackedUserStore({ read, write }) {
       const lc = username.toLowerCase();
       const users = read();
       if (users.find(u => u.username === lc)) throw new Error('Username already taken');
+      if (users.some(u => u.googleId === googleId || (email && u.email?.toLowerCase() === email.trim().toLowerCase()))) {
+        throw new Error('Identity already linked');
+      }
       const user = {
         id: nextId(users), username: lc, email: email || null,
         passwordHash: 'GOOGLE_AUTH_ONLY', googleId,
