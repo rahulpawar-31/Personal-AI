@@ -14,8 +14,8 @@ router.get('/api/github/repos', requireAuth, async (req, res) => {
 router.get('/api/prs', requireAuth, async (req, res) => {
   try {
     const creds = await getUserCreds(req.user.userId);
-    res.json(await github.getOpenPRs(req.query.repo, creds));
-  } catch (e) { res.status(500).json({ error: e.message }); }
+    res.json(await github.getOpenPRs(req.query.repo, creds, { throwOnError: true }));
+  } catch { res.status(503).json({ error: 'GitHub pull requests could not be checked. Try again or check its connection in Settings.' }); }
 });
 
 router.get('/api/github/issues', requireAuth, async (req, res) => {

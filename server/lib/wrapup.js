@@ -20,6 +20,7 @@ import { getUserCreds, notionReady } from './creds.js';
 import { getUserTimezone } from './userTimezone.js';
 import { dueBriefDate, effectiveSettings } from './briefSchedule.js';
 import { zonedInstant, localDate } from './zonedTime.js';
+import { readReportSource, reportCoverage, reportCaveat } from './reportSources.js';
 import {
   dbListUsers, dbListBriefPrefs, dbClaimWrapup, dbReleaseWrapup, dbSaveWrapup, dbGetWrapup,
 } from '../services/db.js';
@@ -110,8 +111,9 @@ const titles = (list, n = MAX_LISTED) => list.slice(0, n).map(i => i.title).join
 export const NOTION_DONE_NOTE = 'Notion does not record when a task was finished, so its tasks are counted when they were last edited today.';
 
 // A short note to paste into a standup channel. Empty when there is nothing to say.
-export function standupDraft({ done, open, meetings }) {
-  const lines = [];
+export function standupDraft({ done, open, meetings, sources }) {
+  const caveat = sources ? reportCaveat({ sources }) : '';
+  const lines = caveat ? [caveat] : [];
   const doneForStandup = done.filter(t => t.source !== 'notion');
   if (doneForStandup.length) lines.push(`Done: ${titles(doneForStandup)}`);
   if (meetings.length) lines.push(`Meetings: ${titles(meetings)}`);
@@ -122,7 +124,7 @@ export function standupDraft({ done, open, meetings }) {
 // The saved shape. Only Todoist tasks can move to tomorrow: Notion tasks here
 // have no due date to change. A recurring Todoist task stays put too, because
 // giving it a new due date would turn it into a one-off.
-export function composeWrapup({ date, now = new Date(), done = [], open = [], meetings = [] }) {
+export function composeWrapup({ date, now = new Date(), done = [], open = [], meetings = [], sources }) {
   const doneItems = done.map(t => ({ id: t.id, title: t.title, source: t.source }));
   const openItems = open.map(t => ({
     id: t.id, title: t.title, source: t.source, due: t.due ?? null,
@@ -136,7 +138,8 @@ export function composeWrapup({ date, now = new Date(), done = [], open = [], me
     done: doneItems,
     open: openItems,
     meetings,
-    standup: standupDraft({ done: doneItems, open: openItems, meetings }),
+    standup: standupDraft({ done: doneItems, open: openItems, meetings, sources }),
+    ...(sources ? { sources, coverage: reportCoverage(sources) } : {}),
   };
 }
 
@@ -145,7 +148,7 @@ export function withoutOpenTask(wrapup, taskId) {
   const open = wrapup.open.filter(t => String(t.id) !== String(taskId));
   const next = { ...wrapup, open };
   next.empty = next.done.length === 0 && open.length === 0;
-  next.standup = standupDraft({ done: next.done, open, meetings: next.meetings });
+  next.standup = standupDraft({ done: next.done, open, meetings: next.meetings, sources: next.sources });
   return next;
 }
 
@@ -164,11 +167,14 @@ const bullets = (list, n = MAX_LISTED) => [
 // The Slack message.
 export function formatWrapupSlack(w) {
   const head = `*End of day, ${dateLabel(w.date)}*`;
+  const caveat = reportCaveat(w);
   if (w.empty) {
     const met = w.meetings.length ? ` You had ${w.meetings.length} ${w.meetings.length === 1 ? 'meeting' : 'meetings'}.` : '';
-    return `${head}\nNothing completed and nothing left open today.${met}`;
+    return caveat
+      ? `${head}\n${caveat}\nNo task results are available from the sources checked.${met}`
+      : `${head}\nNo completed or open tasks in the sources checked.${met}`;
   }
-  const parts = [head];
+  const parts = [head, ...(caveat ? [caveat] : [])];
   if (w.done.length)     parts.push(`*Done today (${w.done.length})*`, ...bullets(w.done));
   if (w.done.some(t => t.source === 'notion')) parts.push(`_${NOTION_DONE_NOTE}_`);
   if (w.open.length)     parts.push(`*Still open (${w.open.length})*`, ...bullets(w.open));
@@ -181,13 +187,13 @@ export function formatWrapupSlack(w) {
 
 const defaultGatherDeps = {
   timezone:  getUserTimezone,
-  creds:     getUserCreds,
+  creds:     userId => getUserCreds(userId, { throwOnError: true }),
   connected: userId => auth.isConnected(userId),
-  todoistDone: (creds) => todoist.getRecentlyCompleted(creds, 2),
-  todoistOpen: (creds) => todoist.getTasks('today | overdue', creds),
-  notionDone:  (creds, sinceISO) => (notionReady(creds) ? notion.getCompletedSince(creds, sinceISO) : []),
-  notionOpen:  (creds) => (notionReady(creds) ? notion.getTasks(creds) : []),
-  events:      (userId, startISO, endISO) => calendar.getEventsBetween(userId, startISO, endISO),
+  todoistDone: (creds) => todoist.getRecentlyCompleted(creds, 2, { throwOnError: true }),
+  todoistOpen: (creds) => todoist.getTasks('today | overdue', creds, { throwOnError: true }),
+  notionDone:  (creds, sinceISO) => (notionReady(creds) ? notion.getCompletedSince(creds, sinceISO, { throwOnError: true }) : []),
+  notionOpen:  (creds) => (notionReady(creds) ? notion.getTasks(creds, { throwOnError: true }) : []),
+  events:      (userId, startISO, endISO) => calendar.getEventsBetween(userId, startISO, endISO, { throwOnError: true }),
 };
 
 // Reads the user's tasks and calendar and composes today's wrap-up. A source
@@ -199,23 +205,20 @@ export async function buildWrapup(userId, { now = new Date(), deps = defaultGath
   const creds    = await deps.creds(userId);
   const hasCalendar = deps.connected(userId);
 
-  const names = ['todoistDone', 'notionDone', 'todoistOpen', 'notionOpen', 'events'];
-  const results = await Promise.allSettled([
-    deps.todoistDone(creds),
-    deps.notionDone(creds, startISO),
-    deps.todoistOpen(creds),
-    deps.notionOpen(creds),
-    hasCalendar ? deps.events(userId, startISO, now.toISOString()) : [],
-  ]);
-  const got = {};
-  results.forEach((r, i) => {
-    if (r.status === 'rejected') logger.error('lib/wrapup:211', `[wrapup] user ${userId} ${names[i]}:`, r.reason?.message);
-    got[names[i]] = r.status === 'fulfilled' && Array.isArray(r.value) ? r.value : [];
-  });
+  const definitions = {
+    todoistDone: { label: 'Todoist completed tasks', connected: Boolean(creds.TODOIST_API_KEY), coverage: 'Completed in the last 2 days; up to 3 pages of 200 tasks', read: () => deps.todoistDone(creds) },
+    notionDone: { label: 'Notion completed tasks', connected: notionReady(creds), coverage: 'Up to 50 Done tasks edited since local midnight; edit time is not completion time', read: () => deps.notionDone(creds, startISO) },
+    todoistOpen: { label: 'Todoist open tasks', connected: Boolean(creds.TODOIST_API_KEY), coverage: 'Today and overdue tasks returned by the provider', read: () => deps.todoistOpen(creds) },
+    notionOpen: { label: 'Notion open tasks', connected: notionReady(creds), coverage: 'Up to 20 tasks; only In progress tasks count as today', read: () => deps.notionOpen(creds) },
+    events: { label: 'Calendar meetings', connected: hasCalendar, coverage: 'Up to 50 primary-calendar events between local midnight and this report', read: () => deps.events(userId, startISO, now.toISOString()) },
+  };
+  const entries = await Promise.all(Object.entries(definitions).map(async ([key, definition]) => [key, await readReportSource(definition)]));
+  const got = Object.fromEntries(entries.map(([key, result]) => [key, result.data]));
+  const sources = Object.fromEntries(entries.map(([key, result]) => [key, result.source]));
 
   const done = completedSince([...got.todoistDone, ...got.notionDone], startISO);
   return composeWrapup({
-    date, now,
+    date, now, sources,
     done,
     open:     withoutDoneRecurring([...got.todoistOpen, ...got.notionOpen].filter(isOpenToday), done),
     meetings: meetingsSoFar(got.events, now),
@@ -225,7 +228,7 @@ export async function buildWrapup(userId, { now = new Date(), deps = defaultGath
 const defaultRunDeps = {
   build: buildWrapup,
   save:  dbSaveWrapup,
-  creds: getUserCreds,
+  creds: userId => userId == null ? {} : getUserCreds(userId, { throwOnError: true }),
   send:  (text, creds) => slack.sendDM(text, creds),
 };
 
@@ -237,7 +240,7 @@ export async function runWrapup(userId, { sendToSlack = false, now = new Date(),
   await deps.save(userId, wrapup).catch(err => logger.error('lib/wrapup:236', `[wrapup] could not save for user ${userId}:`, err));
   // A day with nothing done and nothing open stays in the app: a DM saying so
   // every weekend and holiday is noise.
-  if (sendToSlack && !wrapup.empty) await deps.send(formatWrapupSlack(wrapup), await deps.creds(userId));
+  if (sendToSlack && (!wrapup.empty || (wrapup.sources && reportCaveat(wrapup)))) await deps.send(formatWrapupSlack(wrapup), await deps.creds(userId));
   return wrapup;
 }
 

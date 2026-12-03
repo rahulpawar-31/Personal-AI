@@ -13,69 +13,62 @@ import { dbListUsers, dbListBriefPrefs, dbClaimBrief, dbClaimCalendarCheck, dbSa
 import { dueBriefDate, effectiveSettings } from './briefSchedule.js';
 import { runDueWrapups } from './wrapup.js';
 import { runDueAlerts } from './alerts.js';
+import { readReportSource, reportCoverage } from './reportSources.js';
 
-async function getTasksForDigest(creds) {
-  if (notionReady(creds)) return notion.getTasks(creds);
-  if (creds.TODOIST_API_KEY) {
-    const todoist = (await import('../services/todoist.js')).default;
-    return todoist.getTasks('today | overdue', creds);
-  }
-  return [];
+const strict = { throwOnError: true };
+const defaultDigestDeps = {
+  creds: userId => userId == null ? {} : getUserCreds(userId, { throwOnError: true }),
+  connected: userId => auth.isConnected(userId),
+  emails: (userId, creds) => gmail.triageInbox(userId, 15, { ...strict, apiKeys: creds }),
+  events: userId => calendar.getUpcoming(userId, 5, strict),
+  conflicts: userId => calendar.scanConflicts(userId, strict),
+  notionTasks: creds => notion.getTasks(creds, strict),
+  todoistTasks: async creds => (await import('../services/todoist.js')).default.getTasks('today | overdue', creds, strict),
+  stalePRs: creds => github.forEachRepo(repo => github.scanStalePRs(repo, 3, creds, strict), creds),
+  staleCards: creds => trello.scanStaleCards(5, creds, strict),
+  content: async creds => {
+    const prs = await github.forEachRepo(repo => github.getMergedPRs(undefined, repo, creds, strict), creds);
+    return prs.length ? [await content.draftChangelog(undefined, creds, strict)] : [];
+  },
+};
+
+// Each source settles independently: one failed provider cannot erase another's data.
+// Coverage describes bounded queries, never a promise to have scanned the whole account.
+export async function buildDigest(userId, { now = () => new Date(), deps = defaultDigestDeps } = {}) {
+  const creds = await deps.creds(userId);
+  const google = Boolean(userId && deps.connected(userId));
+  const hasGithub = github.isConfigured(creds);
+  const definitions = {
+    gmail: { label: 'Gmail triage', connected: google, coverage: 'Up to 15 unread inbox messages', read: () => deps.emails(userId, creds) },
+    calendar: { label: 'Upcoming calendar', connected: google, coverage: 'Next 5 events in the primary calendar', read: () => deps.events(userId) },
+    conflicts: { label: 'Calendar conflicts', connected: google, coverage: 'Up to 50 events in the next 7 days', read: () => deps.conflicts(userId) },
+    notion: { label: 'Notion tasks', connected: notionReady(creds), coverage: 'Up to 20 tasks in the configured database', read: () => deps.notionTasks(creds) },
+    todoist: { label: 'Todoist tasks', connected: Boolean(creds.TODOIST_API_KEY), coverage: 'Today and overdue tasks returned by the provider', read: () => deps.todoistTasks(creds) },
+    github: { label: 'GitHub stale PRs', connected: hasGithub, coverage: 'Up to 20 open PRs per configured repository; stale for at least 3 days', read: () => deps.stalePRs(creds) },
+    trello: { label: 'Trello stale cards', connected: Boolean(creds.TRELLO_API_KEY && creds.TRELLO_TOKEN && creds.TRELLO_BOARD_ID), coverage: 'Configured board cards stale for at least 5 days', read: () => deps.staleCards(creds) },
+    content: { label: 'Release drafts', connected: hasGithub, coverage: 'Merged in the last 7 days, from up to 30 recently updated closed PRs per repository', read: () => deps.content(creds) },
+  };
+  const entries = await Promise.all(Object.entries(definitions).map(async ([key, definition]) => [key, await readReportSource(definition, now)]));
+  const got = Object.fromEntries(entries);
+  const sources = Object.fromEntries(entries.map(([key, result]) => [key, result.source]));
+  return {
+    comms: { pending: got.gmail.data.filter(e => e.priority !== 'P3'), archived: got.gmail.data.filter(e => e.priority === 'P3').length },
+    calendar: { events: got.calendar.data, conflicts: got.conflicts.data },
+    tasks: {
+      tasks: [...got.notion.data, ...got.todoist.data],
+      blockers: [
+        ...got.github.data.map(p => ({ type: 'pr', title: p.title, id: p.id, source: 'github' })),
+        ...got.trello.data.map(c => ({ type: 'card', title: c.title, id: c.id, source: 'trello' })),
+      ],
+    },
+    content: { drafts: got.content.data },
+    sources, coverage: reportCoverage(sources), generatedAt: now().toISOString(),
+  };
 }
 
 async function _runDigest(userId = null, { sendToSlack = false } = {}) {
-  console.log('[digest] starting all sub-agents...');
-  const creds = userId ? await getUserCreds(userId) : {};
-
-  const [commsResult, calendarResult, tasksResult, contentResult] = await Promise.allSettled([
-    userId && auth.isConnected(userId)
-      ? gmail.triageInbox(userId, 15).then(emails => ({
-          pending:  emails.filter(e => e.priority !== 'P3'),
-          archived: emails.filter(e => e.priority === 'P3').length,
-        }))
-      : Promise.resolve({ pending: [], archived: 0 }),
-
-    userId && auth.isConnected(userId)
-      ? Promise.all([
-          calendar.getUpcoming(userId, 5),
-          calendar.scanConflicts(userId),
-        ]).then(([events, conflicts]) => ({ events, conflicts }))
-      : Promise.resolve({ events: [], conflicts: [] }),
-
-    Promise.all([
-      getTasksForDigest(creds),
-      github.forEachRepo(repo => github.scanStalePRs(repo, 3, creds), creds),
-      trello.scanStaleCards(5, creds),
-    ]).then(([tasks, stalePRs, staleCards]) => ({
-      tasks,
-      blockers: [
-        ...stalePRs.map(p  => ({ type: 'pr',   title: p.title, id: p.id,  source: 'github' })),
-        ...staleCards.map(c => ({ type: 'card', title: c.title, id: c.id,  source: 'trello' })),
-      ],
-    })),
-
-    github.forEachRepo(repo => github.getMergedPRs(undefined, repo, creds), creds).then(async prs => {
-      if (!prs.length) return { drafts: [] };
-      const changelog = await content.draftChangelog(undefined, creds);
-      return { drafts: [changelog] };
-    }),
-  ]);
-
-  const digest = {
-    comms:    commsResult.status    === 'fulfilled' ? commsResult.value    : { pending: [], archived: 0 },
-    calendar: calendarResult.status === 'fulfilled' ? calendarResult.value : { events: [], conflicts: [] },
-    tasks:    tasksResult.status    === 'fulfilled' ? tasksResult.value    : { tasks: [], blockers: [] },
-    content:  contentResult.status  === 'fulfilled' ? contentResult.value  : { drafts: [] },
-    generatedAt: new Date().toISOString(),
-  };
-
-  console.log('[digest] complete —', {
-    comms:     `${digest.comms.pending.length} pending`,
-    conflicts: `${digest.calendar.conflicts.length} conflicts`,
-    blockers:  `${digest.tasks.blockers.length} blockers`,
-  });
-
-  if (sendToSlack) await slack.sendDigest(digest, creds);
+  const digest = await buildDigest(userId);
+  if (sendToSlack) await slack.sendDigest(digest, await getUserCreds(userId));
   return digest;
 }
 

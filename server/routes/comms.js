@@ -90,10 +90,10 @@ router.get('/api/calendar', requireAuth, async (req, res) => {
   const uid = req.user.userId;
   if (!auth.isConnected(uid)) return res.json([]);
   try {
-    res.json(await calendar.getUpcoming(uid, 10));
+    res.json(await calendar.getUpcoming(uid, 10, { throwOnError: true }));
   } catch (e) {
     if (e.code === 'GOOGLE_AUTH_REQUIRED') return res.status(401).json({ error: 'google_auth_required' });
-    res.status(500).json({ error: e.message });
+    res.status(503).json({ error: 'Calendar could not be checked. Try again or reconnect it in Settings.' });
   }
 });
 

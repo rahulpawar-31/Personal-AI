@@ -20,7 +20,7 @@
 //   detail  the sentence shown in the Needs-you list when it has no items ('' if it has some)
 //   action  null, or { id, label } for the button that fits the state:
 //           'settings' (Open Settings), 'run' (Run digest), 'retry' (Retry)
-export function needsYouState({ workConnected = 0, digestStatus = 'loading', running = false, runFailed = false, queueLength = 0 } = {}) {
+export function needsYouState({ workConnected = 0, digestStatus = 'loading', running = false, runFailed = false, queueLength = 0, coverageStatus } = {}) {
   if (running) {
     return { kind: 'scanning', summary: 'Scanning your mail and tasks…', detail: '', action: null };
   }
@@ -39,7 +39,11 @@ export function needsYouState({ workConnected = 0, digestStatus = 'loading', run
       action: { id: 'retry', label: 'Retry' },
     };
   }
+  if (digestStatus === 'ready' && coverageStatus && coverageStatus !== 'complete') {
+    return { kind: 'partial', summary: 'Your day has not been fully checked.', detail: 'Some sources are unavailable, older, or have not been checked. Refresh the digest before relying on an empty result.', action: { id: 'run', label: 'Refresh digest' } };
+  }
   if (digestStatus === 'ready') {
+    if (coverageStatus === 'complete') return { kind: 'clear', summary: 'No items need attention in the sources checked.', detail: 'No matching items in the sources checked. See their coverage below.', action: null };
     return { kind: 'clear', summary: 'Nothing needs you right now.', detail: 'Nothing here. A clear day.', action: null };
   }
   // No digest has ever been run.

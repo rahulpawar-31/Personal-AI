@@ -76,7 +76,7 @@ async function ghGraphQL(query, variables = {}, creds = {}) {
   return json.data;
 }
 
-async function ghFetch(path, creds = {}) {
+async function ghFetch(path, creds = {}, { throwOnError = false } = {}) {
   if (!isConfigured(creds)) return null;
   try {
     const res = await fetch(`${BASE}${path}`, { headers: ghHeaders(creds) });
@@ -84,6 +84,7 @@ async function ghFetch(path, creds = {}) {
     return res.json();
   } catch (err) {
     logger.error('services/github:85', '[github]', err);
+    if (throwOnError) throw err;
     return null;
   }
 }
@@ -139,10 +140,10 @@ async function ghPost(path, body, creds = {}) {
 
 // ─── Pull Requests ────────────────────────────────────────────────────────────
 
-export async function getOpenPRs(repoHint, creds = {}) {
+export async function getOpenPRs(repoHint, creds = {}, options = {}) {
   const repo = resolveRepo(repoHint, creds);
   if (!repo) return [];
-  const data = await ghFetch(`/repos/${repo}/pulls?state=open&per_page=20`, creds);
+  const data = await ghFetch(`/repos/${repo}/pulls?state=open&per_page=20`, creds, options);
   if (!data) return [];
   return data.map(pr => ({
     id:        pr.number,
@@ -179,16 +180,16 @@ export async function getReviewRequests(creds = {}) {
   }));
 }
 
-export async function scanStalePRs(repoHint, thresholdDays = 3, creds = {}) {
-  const prs = await getOpenPRs(repoHint, creds);
+export async function scanStalePRs(repoHint, thresholdDays = 3, creds = {}, options = {}) {
+  const prs = await getOpenPRs(repoHint, creds, options);
   return prs.filter(pr => pr.daysStale >= thresholdDays);
 }
 
-export async function getMergedPRs(since, repoHint, creds = {}) {
+export async function getMergedPRs(since, repoHint, creds = {}, options = {}) {
   const repo     = resolveRepo(repoHint, creds);
   if (!repo) return [];
   const sinceISO = since ?? new Date(Date.now() - 7 * 86400000).toISOString();
-  const data     = await ghFetch(`/repos/${repo}/pulls?state=closed&per_page=30&sort=updated&direction=desc`, creds);
+  const data     = await ghFetch(`/repos/${repo}/pulls?state=closed&per_page=30&sort=updated&direction=desc`, creds, options);
   if (!data) return [];
   return data
     .filter(pr => pr.merged_at && pr.merged_at > sinceISO)
@@ -245,14 +246,14 @@ export async function createIssue(title, repoHint, body = '', labels = [], creds
 
 // ─── Changelog ────────────────────────────────────────────────────────────────
 
-export async function generateChangelog(since, repoHint, creds = {}) {
+export async function generateChangelog(since, repoHint, creds = {}, options = {}) {
   // An explicit hint (the interactive panel's active-repo selector) stays
   // scoped to that one repo; no hint means "summarize everything" — pull
   // merged PRs from every configured repo instead of silently defaulting
   // to just the first one.
   const prs = repoHint
-    ? await getMergedPRs(since, repoHint, creds)
-    : await forEachRepo(repo => getMergedPRs(since, repo, creds), creds);
+    ? await getMergedPRs(since, repoHint, creds, options)
+    : await forEachRepo(repo => getMergedPRs(since, repo, creds, options), creds);
   if (!prs.length) return '## No merged PRs in this period.';
 
   const features = prs.filter(p => p.labels.includes('feature') || p.title.match(/^feat/i));
