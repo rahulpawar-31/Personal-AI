@@ -470,3 +470,27 @@ with fresh credentials. Old clients remain unable to overwrite the new grant.
 Five additional regressions exercise the actual OAuth callback for same, changed
 and unbound identities, plus encrypted persistence and stale refresh rejection.
 The full suite passes with 529 server tests and 133 client tests.
+
+## Follow-up: action runtimes and first agent reply (#415)
+
+CI and VPS checkout now pin the verified official checkout v7.0.1 and setup-node
+v7.2.0 commits, whose action manifests use Node 24. Application CI still runs on
+Node 22. Workflow permissions and disabled credential persistence are retained.
+
+Agent mode now prefers Groq when both keys are configured, avoiding the initial
+40-second Gemini timeout seen in #415. Gemini remains available when Groq fails
+or is not configured; AGENT_PRIMARY_PROVIDER=gemini restores the old preference.
+Existing per-user health demotion, cancellation, approval gates and fallback
+limits remain active. Classic chat and background jobs keep their routing.
+Four synthetic regressions exercise the real agent entry point and model
+selection without making provider calls, including a stalled Gemini provider,
+Groq failure, Gemini-only credentials and the explicit preference override.
+The full suite passes with 533 server tests and 133 client tests. Workflow
+security/deployment regression checks and actionlint also pass.
+
+This is a latency mitigation. The cause of Gemini's production failures is still
+unconfirmed: prior issue evidence records overload, quota failures and slow or
+empty replies, while Render logs and the production key are unavailable here.
+Keep #415 open for live timing and cause confirmation. VPS credentials and
+environment protections are still absent, so #374, #443 and #453 retain their
+live-account and staging verification steps.

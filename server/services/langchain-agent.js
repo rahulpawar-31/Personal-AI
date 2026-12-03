@@ -26,8 +26,10 @@ import { runWithFallback, timeoutsFromEnv } from '../lib/aiFallback.js';
 const MODEL_MAX_RETRIES = 1;
 
 // Returns an ordered list of { provider, model, make } to try for tool calling.
-// Gemini first (reliable tool-call JSON); Groq as fallback (useful when Gemini
-// quota is exhausted). runAgent tries each in sequence until one succeeds, and
+// Prefer Groq for interactive agent replies: Gemini has repeatedly spent the
+// whole cold-request timeout before Groq answered (#415). Operators can opt
+// back into Gemini first with AGENT_PRIMARY_PROVIDER=gemini. runAgent tries
+// each configured provider in sequence until one succeeds, and
 // remembers why each one failed. Model names come from lib/models.js.
 function modelCandidates(apiKeys = {}, userId = 'anon') {
   const candidates = [];
@@ -46,7 +48,8 @@ function modelCandidates(apiKeys = {}, userId = 'anon') {
     err.code = 'MISSING_API_KEY';
     throw err;
   }
-  return candidates;
+  const primary = process.env.AGENT_PRIMARY_PROVIDER === 'gemini' ? 'gemini' : 'groq';
+  return candidates.sort((a, b) => Number(b.provider === primary) - Number(a.provider === primary));
 }
 
 // Llama tool calling breaks on empty schemas, so "no-arg" tools take a harmless optional field.
@@ -218,7 +221,7 @@ export async function runAgent({ message, history = [], creds = {}, userId, exec
   const tools      = buildTools({ executeAction, message, creds, userId, createPendingAction });
   const systemPrompt = SYSTEM_PROMPT(connectedTools);
 
-  // Try Gemini, then Groq (see lib/aiFallback.js); if both fail the error says why each did.
+  // Apply provider preference and recent health; if both fail the error names each cause.
   return runWithFallback(candidates, async (model, _candidate, { signal } = {}) => {
     const agent       = makeAgent({ model, tools, systemPrompt });
     const contextMsgs = await buildContext(history, userId, model, signal);
