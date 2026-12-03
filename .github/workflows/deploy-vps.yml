@@ -1,35 +1,56 @@
 name: Deploy to VPS
-
 on:
   workflow_dispatch:
-
-# The job only runs commands on the VPS over SSH; it never uses the GitHub API
-# or reads this repository through the workflow token, so it gets no permissions.
-permissions: {}
-
+    inputs:
+      revision:
+        description: Full main commit SHA with successful CI
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: devos-vps-production
+  cancel-in-progress: false
 jobs:
   deploy:
-    name: Deploy
+    if: github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-latest
-
     steps:
-      - name: Deploy over SSH
-        # Pinned to a commit, not a tag: this step runs with the VPS SSH key, and
-        # a moved or compromised tag would change what runs there. The commit is
-        # the v1.0.3 release.
-        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
+      - name: Checkout trusted deployment gate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          script: |
-            set -e
-            cd /var/www/personal-ai
-            git pull
-            # npm ci installs exactly what the lockfiles say (npm install may
-            # rewrite them and pick newer versions), so a deploy matches what CI tested.
-            npm ci
-            npm ci --prefix server
-            npm ci --include=dev --prefix client
-            npm run build
-            NODE_ENV=production pm2 reload devos-agent --update-env
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact revision and successful main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_SHA: ${{ inputs.revision }}
+        run: node scripts/verify-deploy-revision.mjs
+      - name: Checkout approved revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Deploy with pinned SSH host identity
+        env:
+          DEPLOY_SHA: ${{ inputs.revision }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$VPS_HOST" =~ ^[a-zA-Z0-9.-]+$ ]]
+          [[ "$VPS_USER" =~ ^[a-zA-Z0-9_-]+$ ]]
+          test -n "$VPS_KNOWN_HOSTS"
+          key="$RUNNER_TEMP/devos-vps-key"
+          hosts="$RUNNER_TEMP/devos-vps-known-hosts"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          umask 077
+          printf '%s\n' "$VPS_SSH_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$hosts"
+          ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" \
+            "$VPS_USER@$VPS_HOST" "bash -s -- $DEPLOY_SHA" < scripts/deploy-vps.sh

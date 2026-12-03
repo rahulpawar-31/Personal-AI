@@ -37,6 +37,15 @@ function resolveRequestOrigin(req) {
 // nonce. Only the final browser-origin callback consumes it, after proxy forwarding.
 const oauthState = createOAuthState({ secret: userService.getJwtSecret, consumeNonce: dbConsumeOAuthNonce });
 
+router.get('/api/ready', async (req, res) => {
+  try {
+    const { getPool } = await import('../services/db.js');
+    const pool = getPool();
+    if (pool) await pool.query('SELECT 1');
+    res.json({ ok: true, revision: process.env.DEVOS_REVISION ?? null });
+  } catch { res.status(503).json({ ok: false }); }
+});
+
 // ─── Health ───────────────────────────────────────────────────────────────────
 
 router.get('/api/health', requireAuth, async (req, res) => {

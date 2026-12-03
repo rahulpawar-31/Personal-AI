@@ -399,3 +399,12 @@ no automatic merge. Review upstream release/commit provenance before accepting
 SHA bumps, then require the existing build, audits, auth smoke and regression
 checks. Pinning prevents a moved tag from silently changing executed code; it
 still requires prompt reviewed security updates.
+
+## Exact CI-approved deployments (#453)
+
+See VPS-DEPLOY.md for the new approval gate, pinned known_hosts configuration,
+release layout, version/database readiness checks, automatic code rollback and
+shared-migration limitations. The revision gate and synthetic activation/rollback
+tests pass. Live staging execution and repository environment protections were
+not exercised or changed here. Keep the operational checklist open until those
+checks are completed; no production deployment is implied by these commits.
