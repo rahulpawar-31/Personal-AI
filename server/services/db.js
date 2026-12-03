@@ -25,6 +25,7 @@ import {
 import {
   createPostgresAlertStore, createJsonFileAlertStore,
 } from './stores/alertStore.js';
+import { createPostgresChatRequestStore, createJsonFileChatRequestStore } from './stores/chatRequestStore.js';
 
 const __dirname  = path.dirname(fileURLToPath(import.meta.url));
 const USERS_FILE = path.join(__dirname, '..', 'users.json');
@@ -34,6 +35,7 @@ const DIGESTS_FILE = path.join(__dirname, '..', 'digests.json');
 const SNOOZES_FILE = path.join(__dirname, '..', 'snoozes.json');
 const WRAPUPS_FILE = path.join(__dirname, '..', 'wrapups.json');
 const ALERTS_FILE  = path.join(__dirname, '..', 'alerts.json');
+const CHAT_REQUESTS_FILE = path.join(__dirname, '..', 'chat_requests.json');
 
 let pool = null;
 
@@ -44,6 +46,7 @@ let pendingActionStore = createJsonFilePendingActionStore(PENDING_ACTIONS_FILE);
 let briefStore         = createJsonFileBriefStore(BRIEF_PREFS_FILE, DIGESTS_FILE, WRAPUPS_FILE);
 let snoozeStore        = createJsonFileSnoozeStore(SNOOZES_FILE);
 let alertStore         = createJsonFileAlertStore(ALERTS_FILE);
+let chatRequestStore   = createJsonFileChatRequestStore(CHAT_REQUESTS_FILE);
 
 export function getPool() { return pool; }
 
@@ -126,6 +129,15 @@ export async function initDB() {
           resolved_at    TIMESTAMPTZ
         )
       `);
+
+      // Claims survive failures; encrypted replay payloads contain personal data.
+      await pool.query(`CREATE TABLE IF NOT EXISTS chat_requests (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'processing', response TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (user_id, request_id)
+      )`);
 
       // ── Morning brief: per-user settings plus the date of the last brief sent
       // (the once-a-day guard), and the latest digest so it survives a restart.
@@ -226,7 +238,12 @@ export async function initDB() {
   briefStore          = pool ? createPostgresBriefStore(pool) : createJsonFileBriefStore(BRIEF_PREFS_FILE, DIGESTS_FILE, WRAPUPS_FILE);
   snoozeStore         = pool ? createPostgresSnoozeStore(pool) : createJsonFileSnoozeStore(SNOOZES_FILE);
   alertStore          = pool ? createPostgresAlertStore(pool) : createJsonFileAlertStore(ALERTS_FILE);
+  chatRequestStore    = pool ? createPostgresChatRequestStore(pool) : createJsonFileChatRequestStore(CHAT_REQUESTS_FILE);
 }
+
+export async function dbClaimChatRequest(...args)    { return chatRequestStore.claim(...args); }
+export async function dbGetChatRequest(...args)      { return chatRequestStore.get(...args); }
+export async function dbCompleteChatRequest(...args) { return chatRequestStore.complete(...args); }
 
 // ─── User CRUD ────────────────────────────────────────────────────────────────
 
@@ -236,7 +253,13 @@ export async function dbFindById(id)                         { return userStore.
 export async function dbUpdateEmail(userId, email)           { return userStore.updateEmail(userId, email); }
 export async function dbUpdateRole(userId, role)             { return userStore.updateRole(userId, role); }
 export async function dbUpdatePasswordHash(userId, hash)     { return userStore.updatePasswordHash(userId, hash); }
-export async function dbDeleteUser(userId)                   { return userStore.deleteUser(userId); }
+export async function dbDeleteUser(userId) {
+  const result = await userStore.deleteUser(userId);
+  // PostgreSQL cascades; development IDs may be reused, so clear local replay
+  // records too before another account could inherit that numeric identity.
+  await chatRequestStore.deleteUser(userId);
+  return result;
+}
 export async function dbBumpTokenVersion(userId)             { return userStore.bumpTokenVersion(userId); }
 export async function dbFindByGoogleId(googleId)              { return userStore.findByGoogleId(googleId); }
 export async function dbFindByEmail(email)                   { return userStore.findByEmail(email); }

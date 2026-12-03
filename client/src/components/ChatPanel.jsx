@@ -3,13 +3,14 @@ import PageHeader from './PageHeader.jsx';
 import { LogoMark } from './Logo.jsx';
 import { apiFetch } from '../api.js';
 import { streamChat } from '../lib/chatStream.js';
+import { createChatSubmission, canRetryChat } from '../lib/chatRequest.js';
 import { toast } from '../toast.jsx';
 import { useMediaQuery } from '../useMediaQuery.js';
 
 // Longer than the server's own limit on a whole agent request (75 s, lib/aiFallback.js),
 // so the server's explanation normally wins and this only fires when nothing arrives.
 const AGENT_CLIENT_TIMEOUT_MS = 100_000;
-const AGENT_TIMEOUT_MESSAGE = 'No answer came back in time. Try again, or turn Agent OFF for a quicker reply.';
+const AGENT_TIMEOUT_MESSAGE = 'No final response came back in time. Retry the previous request to check its result before asking for the same work again.';
 
 const STORAGE_KEY = 'devos_chat_history';
 const storageKeyFor = userId => userId ? `devos_chat_history_${userId}` : STORAGE_KEY;
@@ -139,6 +140,11 @@ const CONNECTED_TOOLS = [
 
 export default function ChatPanel({ onAction, health = {}, connected = false, user, prompt = '', onPromptUsed }) {
   const storageKey = storageKeyFor(user?.id);
+  const retryKey = `devos_chat_retry_${user?.id ?? 'anon'}`;
+  const [retryRequest, setRetryRequest] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(retryKey)) ?? null; } catch { return null; }
+  });
+  const sendingRef = useRef(false);
   const [messages,    setMessages]    = useState(() => {
     try { return JSON.parse(localStorage.getItem(storageKey)) ?? []; } catch { return []; }
   });
@@ -151,6 +157,18 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
   const bottomRef      = useRef(null);
   const textareaRef    = useRef(null);
   const recognitionRef = useRef(null);
+
+  useEffect(() => {
+    try { setRetryRequest(JSON.parse(localStorage.getItem(retryKey)) ?? null); } catch { setRetryRequest(null); }
+  }, [retryKey]);
+
+  function rememberRequest(request) {
+    setRetryRequest(request);
+    try {
+      if (request) localStorage.setItem(retryKey, JSON.stringify(request));
+      else localStorage.removeItem(retryKey);
+    } catch { /* retry still works in this tab when storage is disabled */ }
+  }
 
   // Re-load history once the real per-user key is known (first render may still
   // be on the generic fallback key while the user is loading).
@@ -225,13 +243,20 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [input]);
 
-  async function send() {
-    const text = input.trim();
-    if (!text || loading) return;
-    setInput('');
+  async function send(previous = null) {
+    const retry = previous?.requestId ? previous : null;
+    const text = retry?.message ?? input.trim();
+    if (!text || loading || sendingRef.current) return;
+    if (retry && retry.userId !== user?.id) return;
+    sendingRef.current = true;
+    const submission = retry ?? createChatSubmission({ message: text, history: messages.slice(useAgent ? -12 : -10), agent: useAgent, userId: user?.id });
+    rememberRequest(submission);
+    if (!retry) setInput('');
 
-    const userMsg = { role: 'user', content: text, at: Date.now() };
-    setMessages(m => [...m, userMsg]);
+    if (!retry) {
+      const userMsg = { role: 'user', content: text, at: Date.now() };
+      setMessages(m => [...m, userMsg]);
+    }
     setLoading(true);
     setStatusText('Connecting…');
 
@@ -239,7 +264,7 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
     let assistantAdded   = false;
 
     // ── LangChain agent path (non-streaming JSON) ──
-    if (useAgent) {
+    if (submission.agent) {
       setStatusText('Agent thinking…');
       // The server gives up on a silent model after about 75 s and answers with an
       // error. This is the backstop for when no answer arrives at all, so the
@@ -249,27 +274,31 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
       try {
         const r = await apiFetch('/api/chat/agent', {
           method: 'POST',
-          body:   JSON.stringify({ message: text, history: messages.slice(-12) }),
+          body:   JSON.stringify({ message: submission.message, history: submission.history, requestId: submission.requestId }),
           signal: controller.signal,
         });
         const data = await r.json();
-        if (!r.ok) throw new Error(data.error ?? 'Server error');
+        if (!r.ok) throw Object.assign(new Error(data.error ?? 'Server error'), { code: data.code, httpStatus: r.status });
+        rememberRequest(null);
         setMessages(m => [...m, { role: 'assistant', content: data.reply || '(no reply)', intents: data.intents, at: Date.now() }]);
         (data.affectedPanels ?? []).forEach(panel => onAction?.(panel));
         refreshPending();
       } catch (err) {
+        if (!canRetryChat(err)) rememberRequest(null);
         const message = err.name === 'AbortError' ? AGENT_TIMEOUT_MESSAGE : err.message;
         setMessages(m => [...m, { role: 'assistant', content: `Agent error: ${message}`, at: Date.now() }]);
       } finally {
         clearTimeout(giveUp);
         setLoading(false);
+        sendingRef.current = false;
         setStatusText('');
       }
       return;
     }
 
+    let receivedTerminal = false;
     try {
-      for await (const data of streamChat({ message: text, history: messages.slice(-10) })) {
+      for await (const data of streamChat(submission)) {
         if (data.type === 'status') {
           setStatusText(data.text);
 
@@ -287,7 +316,11 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
           }
 
         } else if (data.type === 'done') {
-          const finalContent = assistantContent || data.reply || '';
+          receivedTerminal = true;
+          rememberRequest(null);
+          // The terminal answer can replace partial tokens with truthful
+          // execution receipts after an interrupted summary.
+          const finalContent = typeof data.reply === 'string' ? data.reply : assistantContent;
           if (!assistantAdded) {
             setMessages(m => [...m, { role: 'assistant', content: finalContent, intents: data.intents, at: Date.now() }]);
           } else {
@@ -301,13 +334,18 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
           refreshPending();
 
         } else if (data.type === 'error') {
+          receivedTerminal = true;
+          rememberRequest(null);
           setMessages(m => [...m, { role: 'assistant', content: `Error: ${data.text}`, at: Date.now() }]);
         }
       }
+      if (!receivedTerminal) throw Object.assign(new Error('The connection closed before a final result. Retry the previous request to retrieve its outcome.'), { code: 'CHAT_STREAM_INTERRUPTED' });
     } catch (err) {
+      if (!canRetryChat(err)) rememberRequest(null);
       setMessages(m => [...m, { role: 'assistant', content: `Something went wrong: ${err.message}`, at: Date.now() }]);
     } finally {
       setLoading(false);
+      sendingRef.current = false;
       setStatusText('');
     }
   }
@@ -321,6 +359,7 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
 
   function clearHistory() {
     setMessages([]);
+    rememberRequest(null);
     localStorage.removeItem(storageKey);
     // Also wipe the server-side rolling summary so the agent starts fresh
     apiFetch('/api/chat/agent/clear', { method: 'POST' }).catch(() => {});
@@ -552,6 +591,13 @@ export default function ChatPanel({ onAction, health = {}, connected = false, us
           {ALL_SUGGESTIONS.filter(sg => sg.key === null || (sg.key === 'google' ? connected : Boolean(health[sg.key]))).slice(0, 3).map(sg => (
             <button key={sg.text} onClick={() => { setInput(sg.text); textareaRef.current?.focus(); }} style={{ fontSize: 13, fontWeight: 500, padding: '0 14px', minHeight: 36, borderRadius: 999, background: 'var(--surface)', border: '1px solid var(--border-strong)', whiteSpace: 'nowrap', flexShrink: 0 }}>{sg.text}</button>
           ))}
+        </div>
+      )}
+
+      {retryRequest && !loading && (
+        <div role="status" style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13, color: 'var(--muted)' }}>Check the previous request before asking for the same work again.</span>
+          <button onClick={() => send(retryRequest)} style={{ minHeight: 40, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-strong)', background: 'var(--surface)' }}>Retry previous request</button>
         </div>
       )}
 
