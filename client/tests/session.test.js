@@ -76,3 +76,13 @@ test('clearToken removes only the token, leaving the onboarding flag untouched',
 
   localStorage.removeItem('devos_onboarding'); // cleanup
 });
+
+test('access tokens are held in memory and legacy persisted tokens are removed', () => {
+  localStorage.setItem('devos_token', 'old-persisted-token');
+  clearToken();
+  assert.equal(getToken(), null);
+  setToken('memory-only-token');
+  assert.equal(getToken(), 'memory-only-token');
+  assert.equal(localStorage.getItem('devos_token'), null);
+  clearSession();
+});

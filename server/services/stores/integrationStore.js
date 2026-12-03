@@ -4,7 +4,7 @@
 // rationale. Deals in plain strings; encryption/decryption is a separate
 // concern that stays in services/integrations.js's wrapper functions, same
 // as it already was before this file existed.
-import { readFileSync, writeFileSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, chmodSync } from 'fs';
 
 // ─── Postgres adapter — production ────────────────────────────────────────────
 
@@ -151,7 +151,8 @@ export function createJsonFileIntegrationStore(filePath) {
       catch { return []; }
     },
     write(rows) {
-      writeFileSync(filePath, JSON.stringify(rows, null, 2));
+      writeFileSync(filePath, JSON.stringify(rows, null, 2), { mode: 0o600 });
+      chmodSync(filePath, 0o600);
     },
   });
 }

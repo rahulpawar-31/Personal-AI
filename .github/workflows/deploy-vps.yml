@@ -32,4 +32,4 @@ jobs:
             npm ci --prefix server
             npm ci --include=dev --prefix client
             npm run build
-            pm2 reload devos-agent
+            NODE_ENV=production pm2 reload devos-agent --update-env

@@ -89,7 +89,6 @@ GITHUB_WEBHOOK_SECRET="<paste from Render, optional>"
 EOF
 
 chmod 600 .env
-cat .env
 ```
 `.env` is git-ignored — it lives only on the server and future `git pull`s will never touch it. Per-user integration keys (Gemini/Groq/Notion/GitHub/Slack/Trello/Todoist) live in the database already, not here — nothing to migrate for those.
 
@@ -202,3 +201,29 @@ Reload the site in your browser — a new log line should appear instantly.
 4. Fresh Ubuntu's default Nginx site can silently swallow requests — remove it (Step 9).
 5. Google OAuth needs HTTPS (except localhost) — expect it to be flaky or rejected until Step 10 is done.
 6. Destroying/rebuilding the VPS does **not** automatically update DNS — once you have a domain, the A record needs a manual update too.
+
+## Initial owner provisioning
+
+Public registration is disabled in production and whenever `OWNER_USERNAME` is set.
+Existing accounts keep working. On a new install, run this in the trusted server
+terminal after installing dependencies (Render Shell or the VPS):
+
+```bash
+read -s -r -p 'Owner password (12+ characters): ' owner_password
+printf '%s' "$owner_password" | node --env-file=.env server/scripts/provision-owner.js --password-stdin
+unset owner_password
+```
+
+The password travels over stdin and is hashed before storage. The command refuses
+to overwrite an existing account. Set `OWNER_EMAIL` in the environment before
+provisioning if Google sign-in should match the owner's verified email.
+Render must set `NODE_ENV=production` (declared in `render.yaml`); the VPS workflow
+sets it explicitly when reloading PM2. Vercel hosts static files and proxies API
+requests to Render; if used as a Node host it must also set `NODE_ENV=production`.
+
+Database TLS verifies both the trusted certificate chain and hostname by default.
+`sslmode` URL parameters cannot disable this. Set `DATABASE_CA_FILE` to a trusted
+PEM CA bundle (or `DATABASE_CA_CERT` to PEM contents) for a private database CA;
+existing `sslrootcert` URL paths are also supported. Self-signed/untrusted remote
+certificates fail closed. `DATABASE_SSL=false` is accepted only outside production
+for `localhost`, `127.0.0.1` or `::1`; do not use it for a remote database.

@@ -10,12 +10,12 @@ const ROUTES_DIR = new URL('../routes/', import.meta.url);
 
 // Routes that are meant to be reachable without a bearer token, and why.
 const PUBLIC = {
-  'POST /api/auth/signup':          'creates an account (rate limited, invite-only in production)',
+  'POST /api/auth/signup':          'development only (rate limited, disabled in production and single-owner deployments)',
   'POST /api/auth/login':           'issues tokens from a password (rate limited)',
   'POST /api/auth/refresh':         'authenticates by the httpOnly refresh cookie instead',
   'POST /api/auth/logout':          'only clears the caller\'s own cookie',
   'GET /api/auth/google/signin':    'starts Google sign-in',
-  'GET /api/auth/google/callback':  'verifies a signed OAuth state instead',
+  'GET /api/auth/google/callback':  'verifies browser-bound, single-use signed OAuth state instead',
   'GET /api/users/me':              'checks the bearer token itself and returns 401 without one',
   'GET /api/webhook/info':          'static info about the webhook URL, no user data',
   'POST /api/webhook/github':       'authenticated by the HMAC signature of the body',

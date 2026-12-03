@@ -11,7 +11,6 @@ import { CONFIRM_REQUIRED_INTENTS } from '../lib/actions.js';
 
 test('every agent tool is queued for approval iff its intent requires confirmation', () => {
   for (const spec of TOOL_SPECS) {
-    if (spec.untrusted) continue; // untrusted-wrapping is orthogonal to approval-gating
     const requiresConfirmation = CONFIRM_REQUIRED_INTENTS.has(spec.intent);
     const wrapsAsPending = wrapperFor(spec.intent) === 'pending';
     assert.equal(

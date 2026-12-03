@@ -8,6 +8,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { isProduction } from '../lib/env.js';
+import { databaseConfig } from '../lib/databaseConfig.js';
 import {
   createPostgresUserStore, createJsonFileUserStore,
 } from './stores/userStore.js';
@@ -50,24 +51,12 @@ export async function initDB() {
     try {
       const { default: pkg } = await import('pg');
       const Pool = pkg.Pool ?? pkg;
-      // Neon (and most hosted Postgres) requires SSL.
-      // rejectUnauthorized:false works everywhere; for Neon the cert is valid so
-      // we can set it to true when the URL contains neon.tech.
-      const isNeon = process.env.DATABASE_URL.includes('neon.tech');
-      // Add uselibpqcompat to silence pg's SSL deprecation warning on Neon URLs
-      const connStr = isNeon && !process.env.DATABASE_URL.includes('uselibpqcompat')
-        ? process.env.DATABASE_URL.replace('sslmode=require', 'sslmode=require&uselibpqcompat=true')
-        : process.env.DATABASE_URL;
-      pool = new Pool({
-        connectionString: connStr,
-        ssl: isNeon ? { rejectUnauthorized: true } : { rejectUnauthorized: false },
-        // Neon serverless connections can be idle-dropped — keep pool small
-        max: isNeon ? 5 : 10,
-        idleTimeoutMillis: isNeon ? 10000 : 30000,
-        connectionTimeoutMillis: 5000,
-      });
+      pool = new Pool(databaseConfig());
 
       // ── Users table ───────────────────────────────────────────────────────────
+      await pool.query(`CREATE TABLE IF NOT EXISTS oauth_used_states (
+        nonce TEXT PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL
+      )`);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS users (
           id            SERIAL PRIMARY KEY,
@@ -212,7 +201,7 @@ export async function initDB() {
         )
       `);
 
-      console.log(`[db] ${isNeon ? 'Neon' : 'Postgres'} connected — schema ready (users + user_integrations + user_memory)`);
+      console.log('[db] Postgres connected — schema ready (users + user_integrations + user_memory)');
     } catch (err) {
       // In production the JSON store would be empty (ephemeral filesystem), which
       // lets anyone register the owner username during an outage. Fail closed.
@@ -301,3 +290,18 @@ export async function dbClaimAlert(userId, key, atISO)        { return alertStor
 export async function dbReleaseAlert(userId, key)             { return alertStore.releaseAlert(userId, key); }
 export async function dbCountAlertsSince(userId, sinceISO)    { return alertStore.countSentSince(userId, sinceISO); }
 export async function dbPruneAlertsBefore(cutoffISO)          { return alertStore.pruneSentBefore(cutoffISO); }
+
+// Shared across production replicas. A conflict rejects replay atomically.
+const usedOAuthNonces = new Map();
+export async function dbConsumeOAuthNonce(nonce, expiresAt) {
+  if (pool) {
+    await pool.query('DELETE FROM oauth_used_states WHERE expires_at <= NOW()');
+    const result = await pool.query('INSERT INTO oauth_used_states (nonce, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING nonce', [nonce, expiresAt]);
+    return result.rowCount === 1;
+  }
+  if (isProduction()) throw new Error('OAuth state persistence is unavailable');
+  for (const [key, expiry] of usedOAuthNonces) if (expiry <= Date.now()) usedOAuthNonces.delete(key);
+  if (usedOAuthNonces.has(nonce)) return false;
+  usedOAuthNonces.set(nonce, expiresAt.getTime());
+  return true;
+}

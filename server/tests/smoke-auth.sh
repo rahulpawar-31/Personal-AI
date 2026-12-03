@@ -17,7 +17,7 @@
 #     b. Two-user isolation: user B cannot see user A's saved integrations,
 #        pending agent actions or memory, and cannot approve or reject A's action.
 #   Phase 2 — invite-only signup (OWNER_USERNAME set, as in production):
-#     c. A different username is refused (400); the owner username is accepted.
+#     c. Both a different username and the configured owner username are refused.
 #
 # server/tests/routeGuards.test.js complements this statically: it fails if any
 # route is added without requireAuth/requireAdmin and without being on its
@@ -136,7 +136,7 @@ start_server() {
   # bash captures via $! below is node's real PID (not a wrapper we can't kill).
   (
     cd "$SERVER_DIR" && \
-    exec env \
+    exec env -i PATH="$PATH" \
       PORT="$PORT" \
       NODE_ENV=test \
       JWT_SECRET="smoke-test-jwt-secret-do-not-use-in-prod" \
@@ -398,13 +398,13 @@ assert_status   "signup with a username that is not the owner is refused" 400 "$
 assert_contains "the refusal says signups are invite-only" "$STRANGER_BODY" "invite-only"
 
 OWNER_RESP=$(signup "$OWNER_NAME")
-assert_contains "signup with the owner username is accepted and returns a token" "$OWNER_RESP" '"token"'
+assert_contains "public signup cannot claim even the owner username" "$OWNER_RESP" "invite-only"
 
 # The gate ignores letter case, matching how usernames are stored (lowercased).
 CASE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/auth/signup" \
   -H "Content-Type: application/json" \
   -d "{\"username\":\"$(echo "$OWNER_NAME" | tr '[:lower:]' '[:upper:]')\",\"password\":\"${TEST_PASS}\"}")
-assert_status "the owner username in different case is not a way round the gate (taken, not a new account)" 400 "$CASE_STATUS"
+assert_status "the owner username in different case is also refused" 400 "$CASE_STATUS"
 
 stop_server
 

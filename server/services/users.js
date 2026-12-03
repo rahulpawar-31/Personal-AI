@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { dbCreateUser, dbFindByUsername, dbFindById, dbUpdateEmail, dbUpdateRole, dbUpdatePasswordHash, dbDeleteUser, dbBumpTokenVersion, dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser } from './db.js';
-import { isHttps } from '../lib/env.js';
+import { isHttps, isProduction } from '../lib/env.js';
 import { isValidRole } from '../lib/roles.js';
 
 export { dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser };
@@ -21,10 +21,9 @@ export function getJwtSecret() {
 
 const SALT_ROUNDS = 12;
 
-// Lowercased on both sides because dbCreateUser stores usernames lowercased.
-export function isSignupAllowed(username, ownerUsername) {
-  if (!ownerUsername) return true;
-  return username.trim().toLowerCase() === ownerUsername.trim().toLowerCase();
+// Owner names are public identifiers, not proof that a caller owns a deploy.
+export function isSignupAllowed(_username, ownerUsername, env = process.env) {
+  return !isProduction(env) && !ownerUsername?.trim();
 }
 
 export async function createUser(username, password, email) {
@@ -33,11 +32,7 @@ export async function createUser(username, password, email) {
   if (!password?.trim())                    throw new Error('Password cannot be blank or only spaces');
   if (password.length < 8)                 throw new Error('Password must be at least 8 characters');
 
-  // PRD P0: this is a single-owner tool with zero intended signups right now —
-  // open registration let a stranger get a valid JWT for a live production
-  // instance. When OWNER_USERNAME is set (production), only that account may
-  // sign up. Unset in dev/CI (see server/tests/smoke-auth.sh), where open
-  // signup is expected and harmless.
+  // Initial ownership is established out of band by scripts/provision-owner.js.
   if (!isSignupAllowed(username, process.env.OWNER_USERNAME)) {
     throw new Error('Signups are currently invite-only.');
   }
@@ -88,7 +83,7 @@ export function tokenVersionOf(row) {
   return Number(row?.token_version ?? row?.tokenVersion ?? 0) || 0;
 }
 
-// Short-lived access token — sent in response body, stored in localStorage by frontend.
+// Short-lived access token — sent in response body, held in memory by the frontend.
 export function signToken(user) {
   return jwt.sign({ userId: user.id, username: user.username, type: 'access' }, getJwtSecret(), { expiresIn: '15m' });
 }

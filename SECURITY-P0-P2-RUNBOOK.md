@@ -170,3 +170,102 @@ The per-address rate limits use the address Express calls `req.ip`. Behind Verce
 - [ ] P0 (remaining) — platform-level access gate live on both Vercel and Render, verified via outside curl
 - [ ] P1 — every credential rotated/revoked, old values confirmed rejected
 - [ ] P2 — documented answer on prior exploitation (or "inconclusive")
+
+## Google OAuth token storage (#439)
+
+Google credentials use encrypted `user_integrations` persistence in Postgres or
+`server/integrations.json` for development, with an in-memory cache. New plaintext
+`tokens/*.json` files are never written. Startup migrates old per-user files and
+`tokens.json` to encrypted persistence, then removes the originals only after the
+save succeeds. Pending migration files use mode 0600 and their directory 0700.
+A failed migration keeps the source and logs a generic warning; fix persistence
+and restart before removing it. Disconnect clears memory, encrypted persistence
+and both legacy locations. Late refresh events cannot restore a disconnected grant.
+
+Back up the encrypted store; keep `ENCRYPTION_SECRET` in a separate restricted
+secret store. Do not include `server/tokens/` or `server/tokens.json` in new backups.
+Existing backups may still hold plaintext credentials: remove them according to
+your retention policy, and revoke/reconnect Google if those backups were exposed.
+Encryption does not remove credentials from an older backup automatically.
+
+## OAuth state lifecycle (#440)
+
+Each authorization request carries a signed random nonce, its original ten-minute
+expiry and a hash of an HttpOnly, SameSite=Lax browser cookie. Connect requests
+also bind the authenticated user id. The final callback must present that cookie
+before any token exchange. Production consumes the nonce with an atomic unique
+insert in `oauth_used_states`, shared by replicas; development uses memory.
+Expired consumption records are pruned. A failed exchange consumes state too:
+start a fresh flow to retry.
+
+For a frontend proxy, initiation must use the frontend's `/api/auth/google/*`
+path so the browser cookie belongs to that host. Google's API callback verifies
+the signature and trusted origins, then forwards to the frontend proxy without
+consuming state. The final hop checks the cookie and consumes the same nonce;
+forwarding never extends expiry. Previously issued OAuth links must be restarted
+after deployment. Callback errors are logged without raw provider error objects.
+
+## Browser sessions (#441)
+
+Access tokens live only in the client module's memory. Any legacy `devos_token`
+localStorage entry is removed without being read or reused. Reloads and new tabs
+restore access through `POST /api/auth/refresh` and its existing host-only HttpOnly,
+Secure (HTTPS), SameSite=Lax cookie. Google callbacks set this cookie and redirect
+with a status marker only; access tokens no longer appear in URL fragments.
+Concurrent renewals share one request. A logout or new login invalidates in-flight
+refresh responses so an older account cannot replace the new session. Temporary
+refresh failures show retry; an explicit 401 returns to sign-in. Sign-out also
+requests cookie deletion when memory has no token. CSP remains enforced.
+
+## AI external-content boundary (#442)
+
+Both chat engines use `executeAgentAction` for autonomous execution. Protected
+intents queue for human review; unknown intents fail closed until their policy
+is reviewed. The authenticated request supplies user id and credentials. Tool
+arguments cannot select another user, supply approval, or invoke the approval
+endpoint. The agent has no approval tool. Pending rows remain scoped by user,
+and the approval route atomically claims before executing.
+
+Email, GitHub, calendar, task, note, Trello and digest results are marked as
+untrusted external data. Their delimiters are escaped against closing-tag text.
+These prompt labels help reporting; approval and user isolation are enforced
+by code regardless of whether the model follows an injected instruction.
+Synthetic tests invoke the real tool wrappers with malicious content and forged
+identity/approval fields, without network or model calls.
+
+Reviewed immediate exceptions remain: Gmail drafts (ADR-0004), LinkedIn drafts,
+reversible inbox archive, private VIP preferences, and digest computation without
+Slack delivery. Sending email, creating/updating/deleting external resources and
+saving long-term memory require approval. A new exception must be explicit in
+`IMMEDIATE_AGENT_INTENTS` and reviewed against these boundaries.
+
+## Security issue verification — 2026-12-02 (#443)
+
+Issues #437–#442 have individual implementation commits, followed by the #443
+verification/dependency commit. Checked against `origin/main` at `4aa8f81` in an
+isolated worktree; the original workspace and its uncommitted work were preserved.
+
+| Check | Result |
+| --- | --- |
+| Root/server/client lockfile audits | Zero advisories after raising the server `qs` override and lockfile from 6.16.0 to 6.17.1 (GHSA-6pq8-jhm2-2vcw, moderate). No forced major upgrades. |
+| Full regression suite | 488 server tests and 132 client tests pass. |
+| Auth smoke test | Pass: unauthenticated route guards, admin denial, two-user integration/memory/action isolation, and no public owner registration. The test server now clears inherited environment credentials. |
+| Client build / design-system lint | Pass. |
+| Secret scan | Gitleaks 8.30.1: no findings in new commits. Source-tree scan reports four synthetic fixtures only: the dummy JWT in startupConfig/telegramNotifier/wrapup tests and smoke-auth's dummy encryption secret. No real credentials detected; reports were fully redacted. Historical commits before this branch were not scanned. |
+| Public HTTPS checks | Frontend returns 200 and an unauthenticated API user request returns 401; both present CSP, nosniff, referrer policy and HSTS over verified HTTPS. |
+| Cookie policy | Regression checks confirm host-only, HttpOnly, Secure on HTTPS, SameSite=Lax, 30-day refresh cookies with a narrow path; deletion uses the same path. |
+| Proxy trust | Existing request-path tests compare hop selection with Express, including the frontend/API chain. No trust setting was changed. |
+| Deployment configuration | Render declares production; its missing-production marker fails closed, as does a Vercel Node host. VPS reload now explicitly sets production. Startup misconfiguration and provisioning tests pass. |
+
+Live header checks were read-only and describe the currently deployed version,
+not a deployment of these changes. Private Render/VPS environment values, actual
+remote database certificates and authenticated provider flows were not inspected.
+Self-hosted databases with private CAs must configure the trusted CA before rollout.
+Existing owner accounts keep working; new installs use the provisioning CLI.
+OAuth links started before the update must be restarted.
+
+Issue #374 remains a live-account verification checklist; sending mail, posting
+LinkedIn content and deleting real accounts were not performed. Issue #415 still
+needs private Render logs or a controlled provider reproduction to confirm the
+cause of Gemini latency. Existing timeout/fallback/cooldown coverage passes; no
+model settings or production provider configuration were changed here.
