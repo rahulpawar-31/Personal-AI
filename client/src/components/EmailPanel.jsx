@@ -7,6 +7,7 @@ import NotConnected from './NotConnected.jsx';
 import { LoadingState } from './ui/States.jsx';
 import { toast } from '../toast.jsx';
 import { parseFrom } from '../lib/parseFrom.js';
+import { readGoogleList } from '../lib/readGoogleList.js';
 
 const TTL_30MIN = 30 * 60 * 1000;
 
@@ -158,6 +159,8 @@ export default function EmailPanel({ connected, refreshKey, onConnectGoogle, onG
   const [fetching,   setFetching]   = useState({});
   const [cacheAge,   setCacheAge]   = useState(null);
   const [authError,  setAuthError]  = useState(false);
+  const [loadError,  setLoadError]  = useState(false);
+  const [hasLoaded,  setHasLoaded]  = useState(false);
   const [filter,     setFilter]     = useState('all');
   const [replying,   setReplying]   = useState(false);
   const stacked = useMediaQuery('(max-width: 900px)');
@@ -167,11 +170,13 @@ export default function EmailPanel({ connected, refreshKey, onConnectGoogle, onG
   useEffect(() => {
     if (!connected) return;
     const cached = cache.getWithAge();
-    if (cached) {
-      setEmails(Array.isArray(cached.value.data) ? cached.value.data : []);
+    if (cached && Array.isArray(cached.value?.data)) {
+      setEmails(cached.value.data);
       setCacheAge(cached.at);
+      setHasLoaded(true);
       return;
     }
+    if (cached) cache.clear();
     load();
   }, [connected]);
 
@@ -184,20 +189,22 @@ export default function EmailPanel({ connected, refreshKey, onConnectGoogle, onG
 
   async function load() {
     setLoading(true);
-    setCacheAge(null);
     setAuthError(false);
+    setLoadError(false);
     try {
-      const r    = await apiFetch('/api/emails');
-      if (r.status === 401) {
-        const body = await r.json().catch(() => ({}));
-        if (body.error === 'google_auth_required') setAuthError(true);
+      const result = await readGoogleList(await apiFetch('/api/emails'));
+      if (result.status !== 'ok') {
+        if (result.status === 'auth') setAuthError(true);
+        else setLoadError(true);
         return;
       }
-      const data = await r.json();
-      const list = Array.isArray(data) ? data : [];
+      const list = result.items;
       cache.set({ data: list });
       setCacheAge(Date.now());
       setEmails(list);
+      setHasLoaded(true);
+    } catch {
+      setLoadError(true);
     } finally { setLoading(false); }
   }
 
@@ -288,7 +295,7 @@ export default function EmailPanel({ connected, refreshKey, onConnectGoogle, onG
       <PageHeader
         eyebrow="Inbox & calendar"
         title="Mail"
-        subtitle={loading ? 'Triaging your inbox…' : `${emails.length} ${emails.length === 1 ? 'message' : 'messages'}, ${urgent} urgent, ${needReply} with a reply drafted.`}
+        subtitle={loading ? 'Triaging your inbox…' : authError || loadError ? 'Inbox could not be checked.' : !hasLoaded ? 'Checking your inbox…' : `${emails.length} ${emails.length === 1 ? 'message' : 'messages'}, ${urgent} urgent, ${needReply} with a reply drafted.`}
       >
         <div role="group" aria-label="Filter" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {FILTERS.map(([id, label]) => {
@@ -304,14 +311,20 @@ export default function EmailPanel({ connected, refreshKey, onConnectGoogle, onG
       {loading    && <LoadingState label="Triaging inbox…" />}
       {authError  && (
         <div style={{ padding: '16px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ color: 'var(--danger)', fontSize: 14 }}>Google disconnected</span>
+          <span style={{ color: 'var(--danger)', fontSize: 14 }}>Google disconnected. {hasLoaded ? 'Earlier mail may be out of date.' : 'Inbox could not be checked.'}</span>
           <button className="primary" style={{ fontSize: 13.5, padding: '0 16px', minHeight: 40 }} onClick={onConnectGoogle}>
             Reconnect
           </button>
         </div>
       )}
+      {loadError && (
+        <div role="status" style={{ padding: '16px 0', color: 'var(--danger)', fontSize: 14 }}>
+          Mail could not be checked. {hasLoaded ? 'Earlier results may be out of date. ' : ''}
+          <button type="button" onClick={load} style={{ minHeight: 40, marginLeft: 8 }}>Try again</button>
+        </div>
+      )}
 
-      {!loading && emails.length === 0 && (
+      {!loading && hasLoaded && !authError && !loadError && emails.length === 0 && (
         <p style={{ color: 'var(--muted)', textAlign: 'center', paddingTop: 40, fontSize: 15 }}>Inbox clear ✓</p>
       )}
 
