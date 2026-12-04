@@ -14,22 +14,24 @@ Personal AI Command Center — an autonomous agent that manages Gmail, Google Ca
 
 ## Tech stack
 
-| Layer     | Technology                              |
-|-----------|-----------------------------------------|
-| Frontend  | React 19 + Vite 6                       |
-| Backend   | Node.js 20+ + Express 5 (ES modules)   |
-| AI        | Gemini 2.5 Flash (free) + Groq (free)  |
-| Agent     | LangChain + LangGraph (tool-calling agent) |
-| Tracing   | LangSmith (optional, off by default)    |
-| Tasks     | Notion API                              |
-| Email     | Gmail API (Google OAuth2)               |
-| Calendar  | Google Calendar API (same OAuth token)  |
-| Chat/Alerts | Slack Web API (optional)              |
-| Dev tools | GitHub REST API + Trello REST API (opt) |
+| Layer       | Technology                                 |
+| ----------- | ------------------------------------------ |
+| Frontend    | React 19 + Vite 6                          |
+| Backend     | Node.js 20+ + Express 5 (ES modules)       |
+| AI          | Gemini 2.5 Flash (free) + Groq (free)      |
+| Agent       | LangChain + LangGraph (tool-calling agent) |
+| Tracing     | LangSmith (optional, off by default)       |
+| Tasks       | Notion API                                 |
+| Email       | Gmail API (Google OAuth2)                  |
+| Calendar    | Google Calendar API (same OAuth token)     |
+| Chat/Alerts | Slack Web API (optional)                   |
+| Dev tools   | GitHub REST API + Trello REST API (opt)    |
 
 ---
 
 ## Setup
+
+For the hosted private beta, see [access requests, invitations, and first task setup](docs/beta-access.md). New users choose one task and connect only the tool they need; the instructions below are for running your own deployment.
 
 ### 1. Clone and install
 
@@ -45,11 +47,13 @@ npm install --prefix client
 ### 2. Get your free API keys
 
 **Gemini** (no credit card)
+
 1. Go to https://aistudio.google.com
 2. Click "Get API key" → Create API key
 3. Copy the key
 
 **Groq** (no credit card)
+
 1. Go to https://console.groq.com
 2. Sign up → API Keys → Create API key
 3. Copy the key
@@ -61,6 +65,7 @@ cp .env.example .env
 ```
 
 Edit `.env` and fill in:
+
 - `GEMINI_API_KEY` and `GROQ_API_KEY` (required — AI engine)
 - `NOTION_API_KEY`, `NOTION_TASKS_DB_ID`, `NOTION_NOTES_DB_ID` (required — tasks/notes)
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (required — Gmail + Calendar)
@@ -94,7 +99,7 @@ npm run dev
 ```
 
 - Frontend: http://localhost:5173
-- Backend:  http://localhost:3001
+- Backend: http://localhost:3001
 
 ### 7. Connect Google
 
@@ -150,16 +155,16 @@ devos-agent/
 
 ## Chat examples
 
-| What you type                                    | What happens                                      |
-|--------------------------------------------------|---------------------------------------------------|
-| `What do I have today?`                          | Reads calendar, summarises events                 |
-| `Any important emails?`                          | Triages inbox, shows P1/P2 with drafts            |
-| `Add task: review PR #42`                        | Creates task in Notion                            |
-| `Draft email to boss@co.com about the Q3 report` | Creates Gmail draft                               |
-| `Schedule team sync tomorrow at 2pm for 1 hour`  | Creates Google Calendar event                     |
-| `Add VIP: ceo@company.com`                       | Always treats this sender as P1                   |
-| `Run digest`                                     | Fires all 6 agents, sends to Slack                |
-| `Generate changelog`                             | Pulls merged PRs, writes release notes            |
+| What you type                                    | What happens                           |
+| ------------------------------------------------ | -------------------------------------- |
+| `What do I have today?`                          | Reads calendar, summarises events      |
+| `Any important emails?`                          | Triages inbox, shows P1/P2 with drafts |
+| `Add task: review PR #42`                        | Creates task in Notion                 |
+| `Draft email to boss@co.com about the Q3 report` | Creates Gmail draft                    |
+| `Schedule team sync tomorrow at 2pm for 1 hour`  | Creates Google Calendar event          |
+| `Add VIP: ceo@company.com`                       | Always treats this sender as P1        |
+| `Run digest`                                     | Fires all 6 agents, sends to Slack     |
+| `Generate changelog`                             | Pulls merged PRs, writes release notes |
 
 ---
 
@@ -169,11 +174,11 @@ DevOS runs as a split frontend/backend deploy today. Two deploy configs are
 committed **on purpose** — both are live and both are required, this is not
 duplicate/leftover config:
 
-| Config          | What it is                          | Status                          |
-|------------------|--------------------------------------|----------------------------------|
-| `vercel.json`    | Frontend build (`client/dist`) + proxies `/api/*` to the Render API | **Live** — `personal-ai-blue.vercel.app` |
-| `render.yaml`    | Backend API (Express server)         | **Live** — `personal-ai-f2f9.onrender.com` |
-| `VPS-DEPLOY.md` / `.github/workflows/deploy-vps.yml` | Planned migration to a self-hosted Vultr VPS | **Not live yet** — future work, do not treat as active |
+| Config                                               | What it is                                                          | Status                                                 |
+| ---------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------ |
+| `vercel.json`                                        | Frontend build (`client/dist`) + proxies `/api/*` to the Render API | **Live** — `personal-ai-blue.vercel.app`               |
+| `render.yaml`                                        | Backend API (Express server)                                        | **Live** — `personal-ai-f2f9.onrender.com`             |
+| `VPS-DEPLOY.md` / `.github/workflows/deploy-vps.yml` | Planned migration to a self-hosted Vultr VPS                        | **Not live yet** — future work, do not treat as active |
 
 Why both Vercel and Render: Vercel serves the static frontend and rewrites
 `/api/*` requests to the Render-hosted backend (see the `rewrites` entry in
@@ -196,6 +201,7 @@ switches the production safety checks on, the server also refuses to start if it
 sees it is running on Render (`RENDER=true`) without `NODE_ENV=production`.
 
 **The only two live URLs are:**
+
 - Frontend: `https://personal-ai-blue.vercel.app`
 - API: `https://personal-ai-f2f9.onrender.com`
 
@@ -203,12 +209,12 @@ sees it is running on Render (`RENDER=true`) without `NODE_ENV=production`.
 
 ## Troubleshooting
 
-| Error                              | Fix                                                                                   |
-|------------------------------------|---------------------------------------------------------------------------------------|
-| `configured: false` in status bar  | Run `npm run dev` from the project root, not inside `server/`                         |
-| `Error 400: redirect_uri_mismatch` | Add `http://localhost:3001/api/auth/google/callback` to Google Console redirect URIs  |
-| `Error 403: access_denied`         | Add your Google account as a Test user in OAuth consent screen                        |
-| Notion `API token is invalid`      | Regenerate the integration token and re-share databases with it                       |
+| Error                              | Fix                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------ |
+| `configured: false` in status bar  | Run `npm run dev` from the project root, not inside `server/`                        |
+| `Error 400: redirect_uri_mismatch` | Add `http://localhost:3001/api/auth/google/callback` to Google Console redirect URIs |
+| `Error 403: access_denied`         | Add your Google account as a Test user in OAuth consent screen                       |
+| Notion `API token is invalid`      | Regenerate the integration token and re-share databases with it                      |
 | Gemini 429 rate limit              | Router auto-falls back to Groq — check logs for `[llm] falling back to groq`         |
-| Slack messages not arriving        | Confirm bot was invited to your DM: `/invite @your-bot-name` in Slack                 |
+| Slack messages not arriving        | Confirm bot was invited to your DM: `/invite @your-bot-name` in Slack                |
 | GitHub PRs not loading             | Check `GITHUB_OWNER` + `GITHUB_REPO` are set and token has `repo` scope              |

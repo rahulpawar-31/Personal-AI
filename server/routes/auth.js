@@ -4,10 +4,10 @@ import { linkVerifiedIdentity, recentlyAuthenticated } from '../lib/identityLink
 import { dbLinkVerifiedGoogleIdentity } from '../services/db.js';
 import { refreshSessions } from '../services/refreshSessions.js';
 import { Router } from 'express';
-import auth        from '../services/auth.js';
+import auth from '../services/auth.js';
 import * as userService from '../services/users.js';
 import * as integrations from '../services/integrations.js';
-import tracing     from '../services/tracing.js';
+import tracing from '../services/tracing.js';
 import { requireAuth } from '../middleware/auth.js';
 import { authLimiter, loginAccountLimiter, logoutLimiter } from '../middleware/rateLimiter.js';
 import { getUserCreds } from '../lib/creds.js';
@@ -20,7 +20,7 @@ import { dbConsumeOAuthNonce } from '../services/db.js';
 
 const router = Router();
 
-const frontendURL = () => frontendOrigin() ?? (process.env.APP_URL ?? 'http://localhost:5173');
+const frontendURL = () => frontendOrigin() ?? process.env.APP_URL ?? 'http://localhost:5173';
 
 // The browser page that starts the OAuth flow may be on a different origin
 // than this server (e.g. Vercel proxying /api/* here). So the client tells us
@@ -44,7 +44,9 @@ router.get('/api/ready', async (req, res) => {
     if (pool) await pool.query('SELECT 1');
     const revision = process.env.DEVOS_REVISION ?? process.env.RENDER_GIT_COMMIT;
     res.json({ ok: true, revision: /^[a-f0-9]{40}$/.test(revision ?? '') ? revision : null });
-  } catch { res.status(503).json({ ok: false }); }
+  } catch {
+    res.status(503).json({ ok: false });
+  }
 });
 
 // ─── Health ───────────────────────────────────────────────────────────────────
@@ -52,22 +54,22 @@ router.get('/api/ready', async (req, res) => {
 router.get('/api/health', requireAuth, async (req, res) => {
   const creds = await getUserCreds(req.user.userId);
   const googleForUser = auth.isConnected(req.user.userId);
-  const geminiShared  = Boolean(process.env.GEMINI_API_KEY);
-  const groqShared    = Boolean(process.env.GROQ_API_KEY);
+  const geminiShared = Boolean(process.env.GEMINI_API_KEY);
+  const groqShared = Boolean(process.env.GROQ_API_KEY);
   res.json({
-    ok:           true,
-    google:       googleForUser,
-    gemini:       Boolean(creds.GEMINI_API_KEY) || geminiShared,
-    groq:         Boolean(creds.GROQ_API_KEY)   || groqShared,
+    ok: true,
+    google: googleForUser,
+    gemini: Boolean(creds.GEMINI_API_KEY) || geminiShared,
+    groq: Boolean(creds.GROQ_API_KEY) || groqShared,
     geminiShared,
     groqShared,
-    notion:       Boolean(creds.NOTION_API_KEY),
-    slack:        Boolean(creds.SLACK_BOT_TOKEN),
-    github:       github.isConfigured(creds),
-    trello:       Boolean(creds.TRELLO_API_KEY),
-    todoist:      Boolean(creds.TODOIST_API_KEY),
-    linkedin:     Boolean(creds.LINKEDIN_WEBHOOK_URL),
-    tracing:      tracing.tracingStatus().enabled,
+    notion: Boolean(creds.NOTION_API_KEY),
+    slack: Boolean(creds.SLACK_BOT_TOKEN),
+    github: github.isConfigured(creds),
+    trello: Boolean(creds.TRELLO_API_KEY),
+    todoist: Boolean(creds.TODOIST_API_KEY),
+    linkedin: Boolean(creds.LINKEDIN_WEBHOOK_URL),
+    tracing: tracing.tracingStatus().enabled,
   });
 });
 
@@ -76,18 +78,31 @@ router.get('/api/health', requireAuth, async (req, res) => {
 router.get('/api/auth/google/init', requireAuth, (req, res) => {
   if (!recentlyAuthenticated(req.user.authTime)) return res.status(403).json({ error: 'Sign in again before changing your Google connection' });
   const capability = req.query.capability ?? 'read';
-  if (typeof capability !== 'string' || !Object.hasOwn(GOOGLE_CAPABILITIES, capability)) return res.status(400).json({ error: 'Unknown Google permission request' });
+  if (typeof capability !== 'string' || !Object.hasOwn(GOOGLE_CAPABILITIES, capability))
+    return res.status(400).json({ error: 'Unknown Google permission request' });
   const fromSettings = req.query.from === 'settings';
   const origin = resolveRequestOrigin(req) ?? frontendURL();
   const callbackOrigin = publicOrigin() ?? origin;
-  const state  = oauthState.issue({ mode: 'connect', uid: req.user.userId, authTime: req.user.authTime, tv: req.account.tokenVersion ?? 0, previousGoogleId: req.account.googleId ?? null, fromSettings, origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
+  const state = oauthState.issue(
+    {
+      mode: 'connect',
+      uid: req.user.userId,
+      authTime: req.user.authTime,
+      tv: req.account.tokenVersion ?? 0,
+      previousGoogleId: req.account.googleId ?? null,
+      fromSettings,
+      origin,
+      callbackOrigin,
+    },
+    oauthBrowserNonce(req, res, origin)
+  );
   res.json({ url: auth.getAuthUrl(callbackOrigin, state, capability) });
 });
 
 router.get('/api/auth/google/signin', (req, res) => {
   const origin = resolveRequestOrigin(req) ?? frontendURL();
   const callbackOrigin = publicOrigin() ?? origin;
-  const state  = oauthState.issue({ mode: 'signin', origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
+  const state = oauthState.issue({ mode: 'signin', origin, callbackOrigin }, oauthBrowserNonce(req, res, origin));
   res.redirect(auth.getAuthUrl(callbackOrigin, state));
 });
 
@@ -98,7 +113,7 @@ router.get('/api/auth/google/callback', async (req, res) => {
   // real CSRF guard) so a state that somehow verified with an untrusted
   // origin can't be used as an open-redirect target.
   const originAllowed = Boolean(state?.origin && isAllowedOrigin(state.origin));
-  const redirectBase  = originAllowed ? state.origin : frontendURL();
+  const redirectBase = originAllowed ? state.origin : frontendURL();
   // Old in-flight states used the return origin as their registered callback.
   const callbackOrigin = state?.callbackOrigin ?? redirectBase;
 
@@ -108,8 +123,11 @@ router.get('/api/auth/google/callback', async (req, res) => {
   }
 
   const forward = googleCallbackForward({
-    origin: redirectBase, callbackOrigin, forwarded: state.forwarded,
-    code: req.query.code, state: oauthState.forward(state),
+    origin: redirectBase,
+    callbackOrigin,
+    forwarded: state.forwarded,
+    code: req.query.code,
+    state: oauthState.forward(state),
   });
   if (forward) {
     const target = new URL(forward);
@@ -123,16 +141,16 @@ router.get('/api/auth/google/callback', async (req, res) => {
     if (req.query.error || typeof req.query.code !== 'string' || !req.query.code) {
       return res.redirect(`${redirectBase}/?auth_error=google_failed`);
     }
-    const client     = auth.createOAuth2Client(callbackOrigin);
+    const client = auth.createOAuth2Client(callbackOrigin);
     const { tokens } = await client.getToken(req.query.code);
 
     if (state.mode === 'signin') {
       client.setCredentials(tokens);
       const { google: googleapis } = await import('googleapis');
-      const oauth2   = googleapis.oauth2({ version: 'v2', auth: client });
-      const profile  = await oauth2.userinfo.get();
+      const oauth2 = googleapis.oauth2({ version: 'v2', auth: client });
+      const profile = await oauth2.userinfo.get();
       const googleId = profile.data.id;
-      const name     = profile.data.name ?? '';
+      const name = profile.data.name ?? '';
 
       let user = await userService.dbFindByGoogleId(googleId);
       if (!user) {
@@ -152,7 +170,10 @@ router.get('/api/auth/google/callback', async (req, res) => {
           // createUser) — no existing account matched this Google identity,
           // so this would silently provision a brand-new account. In
           // production (OWNER_USERNAME set) that's not allowed.
-          logger.warn('routes/auth:144', `[auth/google/callback] rejected new-account provisioning via Google for unrecognized email (${email}) — signups are invite-only in production`);
+          logger.warn(
+            'routes/auth:144',
+            `[auth/google/callback] rejected new-account provisioning via Google for unrecognized email (${email}) — signups are invite-only in production`
+          );
           return res.redirect(`${redirectBase}/?auth_error=signup_disabled`);
         } else {
           const base = (email.split('@')[0] ?? name).replace(/\W/g, '').slice(0, 28) || 'user';
@@ -191,7 +212,10 @@ router.get('/api/auth/google/callback', async (req, res) => {
     client.setCredentials(tokens);
     const { google: googleapis } = await import('googleapis');
     const profile = await googleapis.oauth2({ version: 'v2', auth: client }).userinfo.get();
-    await linkVerifiedIdentity({ userId, profile: profile.data, authTime: state.authTime, expectedGoogleId: state.previousGoogleId }, { linkVerifiedGoogleIdentity: dbLinkVerifiedGoogleIdentity });
+    await linkVerifiedIdentity(
+      { userId, profile: profile.data, authTime: state.authTime, expectedGoogleId: state.previousGoogleId },
+      { linkVerifiedGoogleIdentity: dbLinkVerifiedGoogleIdentity }
+    );
     await auth.saveTokens(tokens, userId, { replace: account.googleId !== profile.data.id });
     res.redirect(`${redirectBase}${googleReturnPath({ fromSettings: state.fromSettings })}`);
   } catch (err) {
@@ -208,7 +232,7 @@ router.get('/api/auth/google/email', requireAuth, async (req, res) => {
   if (!auth.isConnected(uid)) return res.json({ connected: false, email: null });
   try {
     const { google: googleapis } = await import('googleapis');
-    const client  = await auth.getAuthClient(uid);
+    const client = await auth.getAuthClient(uid);
     const gmailApi = googleapis.gmail({ version: 'v1', auth: client });
     const profile = await gmailApi.users.getProfile({ userId: 'me' });
     res.json({ connected: true, email: profile.data.emailAddress });
@@ -235,7 +259,7 @@ router.post('/api/auth/google/disconnect', requireAuth, async (req, res) => {
 router.post('/api/auth/signup', authLimiter, async (req, res) => {
   try {
     const { username, password, email } = req.body;
-    const user  = await userService.createUser(username, password, email);
+    const user = await userService.createUser(username, password, email);
     const token = userService.signToken(user);
     await userService.setRefreshCookie(res, user);
     res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role ?? null } });
@@ -247,10 +271,10 @@ router.post('/api/auth/signup', authLimiter, async (req, res) => {
 router.post('/api/auth/login', authLimiter, loginAccountLimiter, async (req, res) => {
   try {
     const { username, password } = req.body;
-    const user  = await userService.loginUser(username, password);
+    const user = await userService.loginUser(username, password);
     const token = userService.signToken(user);
     await userService.setRefreshCookie(res, user);
-    res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role ?? null } });
+    res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role ?? null, isAdmin: user.isAdmin === true } });
   } catch (err) {
     // Only a real credential failure is a 401 (and counts against the account's
     // limit). A server-side failure, such as a database outage, is a 503 with a
@@ -283,7 +307,12 @@ router.post('/api/auth/refresh', authLimiter, async (req, res) => {
       userService.clearRefreshCookie(res);
       return res.status(401).json({ error: 'Session ended — please sign in again' });
     }
-    const user = { id: account.id, username: account.username, tokenVersion: userService.tokenVersionOf(account), authTime: Math.floor((new Date(session.expiresAt).getTime() - 30 * 24 * 60 * 60 * 1000) / 1000) };
+    const user = {
+      id: account.id,
+      username: account.username,
+      tokenVersion: userService.tokenVersionOf(account),
+      authTime: Math.floor((new Date(session.expiresAt).getTime() - 30 * 24 * 60 * 60 * 1000) / 1000),
+    };
     await userService.setRefreshCookie(res, user, rotated);
     res.json({ token: userService.signToken(user) });
   } catch {

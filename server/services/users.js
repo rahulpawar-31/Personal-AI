@@ -3,7 +3,20 @@ import { logger } from '../lib/secureLogger.js';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { dbCreateUser, dbFindByUsername, dbFindById, dbUpdateEmail, dbUpdateRole, dbUpdatePasswordHash, dbDeleteUser, dbBumpTokenVersion, dbFindByGoogleId, dbFindByEmail, dbLinkGoogleId, dbCreateGoogleUser } from './db.js';
+import {
+  dbCreateUser,
+  dbFindByUsername,
+  dbFindById,
+  dbUpdateEmail,
+  dbUpdateRole,
+  dbUpdatePasswordHash,
+  dbDeleteUser,
+  dbBumpTokenVersion,
+  dbFindByGoogleId,
+  dbFindByEmail,
+  dbLinkGoogleId,
+  dbCreateGoogleUser,
+} from './db.js';
 import { isHttps, isProduction } from '../lib/env.js';
 import { refreshSessions } from './refreshSessions.js';
 import { isValidRole } from '../lib/roles.js';
@@ -29,10 +42,10 @@ export function isSignupAllowed(_username, ownerUsername, env = process.env) {
 }
 
 export async function createUser(username, password, email) {
-  if (!username?.trim())          throw new Error('Username is required');
+  if (!username?.trim()) throw new Error('Username is required');
   if (!/^\w{3,32}$/.test(username.trim())) throw new Error('Username must be 3–32 characters (letters, numbers, underscores)');
-  if (!password?.trim())                    throw new Error('Password cannot be blank or only spaces');
-  if (password.length < 8)                 throw new Error('Password must be at least 8 characters');
+  if (!password?.trim()) throw new Error('Password cannot be blank or only spaces');
+  if (password.length < 8) throw new Error('Password must be at least 8 characters');
 
   // Initial ownership is established out of band by scripts/provision-owner.js.
   if (!isSignupAllowed(username, process.env.OWNER_USERNAME)) {
@@ -73,10 +86,17 @@ export async function loginUser(username, password) {
   // Handle both Postgres (snake_case) and JSON file (camelCase) schemas
   const hash = user.password_hash ?? user.passwordHash;
   if (hash === 'GOOGLE_AUTH_ONLY') throw new LoginError('This account uses Google sign-in. Click "Continue with Google" below.');
-  const ok   = await bcrypt.compare(password, hash);
+  const ok = await bcrypt.compare(password, hash);
   if (!ok) throw new LoginError('Invalid username or password');
 
-  return { id: user.id, username: user.username, email: user.email ?? null, tokenVersion: tokenVersionOf(user) };
+  return {
+    id: user.id,
+    username: user.username,
+    email: user.email ?? null,
+    tokenVersion: tokenVersionOf(user),
+    role: user.role ?? null,
+    isAdmin: user.isAdmin === true || user.is_admin === true,
+  };
 }
 
 // A user row is snake_case from Postgres and camelCase from the JSON file.
@@ -87,7 +107,11 @@ export function tokenVersionOf(row) {
 
 // Short-lived access token — sent in response body, held in memory by the frontend.
 export function signToken(user) {
-  return jwt.sign({ userId: user.id, username: user.username, type: 'access', tv: tokenVersionOf(user), authTime: user.authTime ?? Math.floor(Date.now() / 1000) }, getJwtSecret(), { expiresIn: '15m' });
+  return jwt.sign(
+    { userId: user.id, username: user.username, type: 'access', tv: tokenVersionOf(user), authTime: user.authTime ?? Math.floor(Date.now() / 1000) },
+    getJwtSecret(),
+    { expiresIn: '15m' }
+  );
 }
 
 // Long-lived refresh token — sent as httpOnly cookie only.
@@ -138,10 +162,13 @@ export function verifyAccessToken(token) {
 
 // Set the httpOnly refresh cookie on a response.
 export async function setRefreshCookie(res, user, rotated = null) {
-  const session = rotated ?? await refreshSessions.issue(user.id, tokenVersionOf(user));
+  const session = rotated ?? (await refreshSessions.issue(user.id, tokenVersionOf(user)));
   res.cookie('refresh_token', session.token, {
-    httpOnly: true, sameSite: 'lax', secure: isHttps(),
-    maxAge: Math.max(0, session.expiresAt - Date.now()), path: '/api/auth/refresh',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isHttps(),
+    maxAge: Math.max(0, session.expiresAt - Date.now()),
+    path: '/api/auth/refresh',
   });
 }
 

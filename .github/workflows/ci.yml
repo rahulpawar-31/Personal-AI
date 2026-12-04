@@ -14,6 +14,21 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:15@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd
+        env:
+          POSTGRES_USER: devos
+          POSTGRES_PASSWORD: synthetic-ci-password
+          POSTGRES_DB: devos_test
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U devos -d devos_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,4 +75,6 @@ jobs:
         run: bash server/tests/smoke-auth.sh
 
       - name: Server unit tests
+        env:
+          TEST_ACCESS_DATABASE_URL: postgres://devos:synthetic-ci-password@127.0.0.1:15432/devos_test
         run: npm test --prefix server
