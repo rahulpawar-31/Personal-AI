@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { digestLimiter } from '../middleware/rateLimiter.js';
 import { runDigest, getLatestDigest } from '../lib/digest.js';
-import { refreshWrapup, getLatestWrapup, wrapupViewer, withoutOpenTask, nextDate } from '../lib/wrapup.js';
+import { refreshWrapup, getLatestWrapup, wrapupViewer, inWrapupTurn, withoutOpenTask, nextDate } from '../lib/wrapup.js';
 import { dbGetBriefPrefs, dbSaveBriefPrefs, dbGetWrapup, dbSaveWrapup, dbRecoverBriefAttempt, dbTransitionBriefAttempt } from '../services/db.js';
 import { ABANDONED_EXECUTION_MS } from '../lib/executionRecovery.js';
 import { getUserCreds } from '../lib/creds.js';
@@ -46,31 +46,16 @@ router.get('/api/wrapup/latest', requireAuth, async (req, res) => {
   }
 });
 
-// One change to the saved wrap-up at a time per user. A move reads it and writes
-// it back, so an overlapping move or refresh would let the later write bring back
-// a task the earlier one had dropped, or undo the refresh.
-const wrapupQueues = new Map();
-function inQueue(key, job) {
-  const run = (wrapupQueues.get(key) ?? Promise.resolve()).then(job, job);
-  const tail = run.catch(() => {});
-  wrapupQueues.set(key, tail);
-  tail.then(() => {
-    if (wrapupQueues.get(key) === tail) wrapupQueues.delete(key);
-  });
-  return run;
-}
-
 // Builds a wrap-up now and shows it in the app. It does not post to Slack. The
 // card sends the date it is showing, so an earlier day is not replaced.
 router.post('/api/wrapup/run', requireAuth, digestLimiter, async (req, res) => {
-  const uid = req.user.userId;
   try {
-    const wrapup = await inQueue(String(uid), () => refreshWrapup(uid, req.body?.date));
+    const wrapup = await refreshWrapup(req.user.userId, req.body?.date);
     if (!wrapup) return res.status(409).json({ error: 'This wrap-up is for a different day, so it was not replaced.' });
     res.json(wrapup);
   } catch (err) {
     logger.error('routes/digest:52', '[wrapup/run]', err);
-    res.status(500).json({ error: 'Could not build your wrap-up' });
+    res.status(500).json({ error: 'Could not refresh your wrap-up' });
   }
 });
 
@@ -82,7 +67,7 @@ router.post('/api/wrapup/move-to-tomorrow', requireAuth, async (req, res) => {
   const taskId = typeof req.body?.taskId === 'string' || typeof req.body?.taskId === 'number' ? String(req.body.taskId) : '';
   if (!taskId) return res.status(400).json({ error: 'taskId is required' });
   try {
-    const result = await inQueue(String(uid), async () => {
+    const result = await inWrapupTurn(uid, async () => {
       // The stored copy, not the view: marks for newly connected sources are never saved.
       const saved = await dbGetWrapup(uid);
       const item = saved?.open?.find((t) => String(t.id) === taskId);

@@ -278,14 +278,59 @@ const defaultRunDeps = {
   send: (text, creds) => slack.sendDM(text, creds),
 };
 
+// One change to a user's saved wrap-up at a time. A run builds a report and saves
+// it; a move reads it and writes it back. Overlapping, the later write would bring
+// back a moved task or replace a newer report. Held in memory, so it covers one
+// server process.
+const turns = new Map();
+export function inWrapupTurn(userId, job) {
+  const key = String(userId);
+  const run = (turns.get(key) ?? Promise.resolve()).then(job, job);
+  const tail = run.catch(() => {});
+  turns.set(key, tail);
+  tail.then(() => {
+    if (turns.get(key) === tail) turns.delete(key);
+  });
+  return run;
+}
+
+// A provider call that never answers must not hold the user's turn for ever.
+export const BUILD_LIMIT_MS = 90_000;
+
+async function withinLimit(promise, ms) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`wrap-up not built within ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Builds a user's wrap-up and saves it as their latest. It goes to Slack only
-// when asked (the scheduled one does for users who chose Slack).
-export async function runWrapup(userId, { sendToSlack = false, now = new Date(), deps = defaultRunDeps } = {}) {
-  const wrapup = await deps.build(userId, { now });
-  // A failed save must not lose a wrap-up that was built (and maybe sent).
-  await deps.save(userId, wrapup).catch((err) => logger.error('lib/wrapup:236', `[wrapup] could not save for user ${userId}:`, err));
+// when asked (the scheduled one does for users who chose Slack). With `mustSave`
+// a failed save fails the run, so the app never shows a report that the next
+// reload would swap back for the old one.
+export async function runWrapup(
+  userId,
+  { sendToSlack = false, mustSave = false, now = new Date(), buildLimitMs = BUILD_LIMIT_MS, deps = defaultRunDeps } = {}
+) {
+  const wrapup = await inWrapupTurn(userId, async () => {
+    const built = await withinLimit(deps.build(userId, { now }), buildLimitMs);
+    try {
+      await deps.save(userId, built);
+    } catch (err) {
+      if (mustSave) throw err;
+      // Otherwise a failed save must not lose a wrap-up that was built (and maybe sent).
+      logger.error('lib/wrapup:236', `[wrapup] could not save for user ${userId}:`, err);
+    }
+    return built;
+  });
   // A day with nothing done and nothing open stays in the app: a DM saying so
-  // every weekend and holiday is noise.
+  // every weekend and holiday is noise. The send is outside the user's turn, so a
+  // slow Slack does not hold up the app.
   if (sendToSlack && (!wrapup.empty || (wrapup.sources && reportCaveat(wrapup)))) await deps.send(formatWrapupSlack(wrapup), await deps.creds(userId));
   return wrapup;
 }
@@ -297,24 +342,31 @@ const defaultRefreshDeps = { timezone: getUserTimezone, run: runWrapup };
 // refreshing an earlier wrap-up cannot replace it with today's.
 export async function refreshWrapup(userId, shownDate, { now = new Date(), deps = defaultRefreshDeps } = {}) {
   if (shownDate !== undefined && shownDate !== localDate(now, await deps.timezone(userId))) return null;
-  return deps.run(userId, { now });
+  const wrapup = await deps.run(userId, { now, mustSave: true });
+  return { ...wrapup, refreshable: true };
 }
 
 const defaultLatestDeps = {
   saved: dbGetWrapup,
   creds: defaultGatherDeps.creds,
   connected: defaultGatherDeps.connected,
+  timezone: getUserTimezone,
+  now: () => new Date(),
 };
 
-// Reads what is connected now and returns how to show a saved wrap-up: a copy
-// with any source connected since it was built marked as not checked. Show the
-// result; never save it. If the connections cannot be read this fails.
+// Returns how to show a saved wrap-up now: a copy saying whether it is still
+// today's in the user's timezone (so can be refreshed), with any source connected
+// since it was built marked as not checked. Show the result; never save it. If
+// the connections cannot be read this fails.
 export async function wrapupViewer(userId, saved, deps = defaultLatestDeps) {
-  if (!Object.values(saved?.sources ?? {}).some((s) => s.status === 'not_connected')) return (w) => w;
-  const connections = wrapupConnections(userId, await deps.creds(userId), deps);
+  if (!saved) return (w) => w;
+  const today = localDate(deps.now(), await deps.timezone(userId));
+  const mayHaveNew = Object.values(saved.sources ?? {}).some((s) => s.status === 'not_connected');
+  const connections = mayHaveNew ? wrapupConnections(userId, await deps.creds(userId), deps) : null;
   return (wrapup) => {
-    const marked = markNewlyConnected(wrapup, connections);
-    return marked === wrapup ? wrapup : { ...marked, standup: standupDraft(marked) };
+    const marked = connections ? markNewlyConnected(wrapup, connections) : wrapup;
+    const shown = marked === wrapup ? wrapup : { ...marked, standup: standupDraft(marked) };
+    return { ...shown, refreshable: wrapup.date === today };
   };
 }
 

@@ -30,6 +30,13 @@ export function reportSourceState(report, now = Date.now()) {
   return { kind: 'complete', complete: true, rows, message: 'Connected sources were checked. Results cover the queries listed below.' };
 }
 
+// Whether a reloaded digest makes an earlier "scan failed" message out of date.
+// Only a different digest from the one on screen can, and not one from a load
+// that was still waiting when a scan failed.
+export function clearsScanFailure({ shownAt, loadedAt, failedDuringLoad }) {
+  return shownAt !== null && loadedAt !== shownAt && !failedDuringLoad;
+}
+
 export function sourceStatusLabel(source, now = Date.now()) {
   if (source.status === 'not_connected') return 'Not connected';
   if (source.status === 'error') return 'Unavailable';

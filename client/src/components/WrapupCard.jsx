@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api.js';
 import { toast } from '../toast.jsx';
 import { reportSourceState } from '../reportSources.js';
-import { isLocalToday } from '../dateInput.js';
 import ReportSources from './ReportSources.jsx';
 
 const card = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16 };
@@ -110,7 +109,8 @@ export default function WrapupCard({ refreshKey, health }) {
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
           <span style={label}>{dateLabel(wrapup.date)}</span>
           {/* Refreshing rebuilds today's wrap-up, so an earlier day's card has no button. */}
-          {isLocalToday(wrapup.date) && (
+          {/* The server decides which day is today: it goes by the user's saved timezone. */}
+          {wrapup.refreshable && (
             <button type="button" onClick={refresh} disabled={refreshing || moving !== null} style={smallButton}>
               {refreshing ? 'Refreshing…' : 'Refresh'}
             </button>
@@ -153,7 +153,7 @@ export default function WrapupCard({ refreshKey, health }) {
             <div key={`${t.source}-${t.id}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px' }}>
               <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 14.5 }}>{t.title}</span>
               {t.canMove && (
-                <button type="button" disabled={moving === t.id || refreshing} onClick={() => moveToTomorrow(t)} style={smallButton}>
+                <button type="button" disabled={moving !== null || refreshing} onClick={() => moveToTomorrow(t)} style={smallButton}>
                   {moving === t.id ? 'Moving…' : 'Move to tomorrow'}
                 </button>
               )}

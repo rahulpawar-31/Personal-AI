@@ -9,11 +9,6 @@ export function toDateTimeLocal(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-// Whether a 'YYYY-MM-DD' date is today on the user's own calendar.
-export function isLocalToday(date, now = new Date()) {
-  return date === toDateTimeLocal(now).slice(0, 10);
-}
-
 // The top of the next hour, in local time — a sensible default start for a new event.
 export function nextHourLocal(now = new Date()) {
   const d = new Date(now);

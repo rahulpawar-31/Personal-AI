@@ -271,7 +271,14 @@ const savedWrapup = () =>
       ],
     }),
   });
-const latestWrapupDeps = (saved, overrides = {}) => ({ saved: async () => saved, creds: async () => todoistOnly, connected: () => false, ...overrides });
+const latestWrapupDeps = (saved, overrides = {}) => ({
+  saved: async () => saved,
+  creds: async () => todoistOnly,
+  connected: () => false,
+  timezone: async () => 'UTC',
+  now: clock,
+  ...overrides,
+});
 
 test('a tool connected after the wrap-up was built is reported as not checked', async () => {
   const saved = await savedWrapup();
@@ -301,10 +308,10 @@ test('moving a task keeps the marks on screen and out of the saved wrap-up', asy
 
 test('a wrap-up with nothing newly connected is served as saved', async () => {
   const saved = await savedWrapup();
-  assert.equal(await getLatestWrapup(1, latestWrapupDeps(saved)), saved);
+  assert.deepEqual(await getLatestWrapup(1, latestWrapupDeps(saved)), { ...saved, refreshable: true });
   assert.equal(await getLatestWrapup(1, latestWrapupDeps(null, { creds: fail })), null);
   const legacy = { generatedAt: NOW };
-  assert.equal(await getLatestWrapup(1, latestWrapupDeps(legacy, { creds: fail })), legacy);
+  assert.deepEqual(await getLatestWrapup(1, latestWrapupDeps(legacy, { creds: fail })), { ...legacy, refreshable: false });
   await assert.rejects(getLatestWrapup(1, latestWrapupDeps(saved, { creds: fail })), /provider failed/);
 });
 
@@ -318,8 +325,8 @@ test("refreshing rebuilds the day on screen without sending it, and never replac
     },
   };
   const now = new Date('2026-12-03T20:00:00Z'); // already 4 December in the user's zone
-  assert.deepEqual(await refreshWrapup(1, '2026-12-04', { now, deps }), { date: '2026-12-04' });
-  assert.deepEqual(calls, [[1, { now }]]); // no sendToSlack
+  assert.deepEqual(await refreshWrapup(1, '2026-12-04', { now, deps }), { date: '2026-12-04', refreshable: true });
+  assert.deepEqual(calls, [[1, { now, mustSave: true }]]); // no sendToSlack
   assert.equal(await refreshWrapup(1, '2026-12-03', { now, deps }), null);
   assert.equal(await refreshWrapup(1, 42, { now, deps }), null);
   assert.equal(calls.length, 1);

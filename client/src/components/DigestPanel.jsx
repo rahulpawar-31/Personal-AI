@@ -6,7 +6,7 @@ import SnoozeMenu from './SnoozeMenu.jsx';
 import WrapupCard from './WrapupCard.jsx';
 import { itemKeys, applySnoozes, returnLabel } from '../snooze.js';
 import { needsYouState } from '../dashboardState.js';
-import { reportSourceState } from '../reportSources.js';
+import { reportSourceState, clearsScanFailure } from '../reportSources.js';
 import ReportSources from './ReportSources.jsx';
 
 const KIND = {
@@ -95,18 +95,21 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
 
   // Counts digest requests, so a slow load cannot replace a newer load or scan.
   const digestRequest = useRef(0);
-  // generatedAt of the digest on screen: reloading the same one must not clear a failed scan.
+  // generatedAt of the digest on screen, and how many scans have failed (see clearsScanFailure).
   const shownAt = useRef(null);
+  const failedScans = useRef(0);
 
   function loadLatestDigest() {
     const mine = ++digestRequest.current;
+    const failedBefore = failedScans.current;
     return (
       apiFetch('/api/digest/latest')
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`digest ${r.status}`))))
         .then((d) => {
           if (mine !== digestRequest.current) return undefined;
           if (d) {
-            if (d.generatedAt !== shownAt.current) setRunFailed(false);
+            const failedDuringLoad = failedScans.current !== failedBefore;
+            if (clearsScanFailure({ shownAt: shownAt.current, loadedAt: d.generatedAt, failedDuringLoad })) setRunFailed(false);
             shownAt.current = d.generatedAt;
             setDigest(d);
             setDigestStatus('ready');
@@ -241,6 +244,12 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
     onNavigate?.(item.to);
   }
 
+  function scanFailed(message) {
+    failedScans.current += 1;
+    setRunFailed(true);
+    toast(message, 'error');
+  }
+
   async function runDigest() {
     setRunning(true);
     setRunFailed(false);
@@ -254,12 +263,10 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
         setDigestStatus('ready');
         setPanelRefresh((n) => n + 1);
       } else {
-        setRunFailed(true);
-        toast(d.error || 'Could not run the digest', 'error');
+        scanFailed(d.error || 'Could not run the digest');
       }
     } catch (e) {
-      setRunFailed(true);
-      toast(e.message, 'error');
+      scanFailed(e.message);
     } finally {
       setRunning(false);
     }
