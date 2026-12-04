@@ -85,3 +85,17 @@ test('skips malformed non-JSON data lines instead of throwing', async (t) => {
     { type: 'done', reply: 'ok' },
   ]);
 });
+
+test('transport retries send the exact request identity and retain in-progress error codes', async t => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const submitted = [];
+  globalThis.fetch = async (_url, options) => {
+    submitted.push(JSON.parse(options.body));
+    return new Response(JSON.stringify({ code: 'REQUEST_IN_PROGRESS', error: 'Still processing' }), { status: 409 });
+  };
+  const submission = { requestId: 'synthetic-request-00000001', message: 'Write a draft', history: [] };
+  await assert.rejects(() => collect(submission), { code: 'REQUEST_IN_PROGRESS', httpStatus: 409 });
+  await assert.rejects(() => collect(submission), { code: 'REQUEST_IN_PROGRESS' });
+  assert.deepEqual(submitted, [submission, submission]);
+});

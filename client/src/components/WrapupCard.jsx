@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api.js';
 import { toast } from '../toast.jsx';
+import { reportSourceState } from '../reportSources.js';
+import ReportSources from './ReportSources.jsx';
 
 const card = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16 };
 const smallButton = { flex: 'none', minHeight: 36, padding: '0 14px', border: '1px solid var(--border-strong)', borderRadius: 10, background: 'var(--surface)', fontSize: 13.5, fontWeight: 500 };
@@ -31,6 +33,8 @@ export default function WrapupCard({ refreshKey }) {
 
   if (!wrapup || Date.now() - Date.parse(wrapup.generatedAt) > SHOW_FOR_MS) return null;
 
+  const sourceState = reportSourceState(wrapup);
+
   async function moveToTomorrow(task) {
     setMoving(task.id);
     try {
@@ -48,7 +52,8 @@ export default function WrapupCard({ refreshKey }) {
 
   async function copyStandup() {
     try {
-      await navigator.clipboard.writeText(wrapup.standup);
+      const text = sourceState.complete || wrapup.standup.startsWith(sourceState.message) ? wrapup.standup : `${sourceState.message}\n${wrapup.standup}`;
+      await navigator.clipboard.writeText(text);
       toast('Standup note copied');
     } catch {
       toast('Could not copy. Select the text and copy it.', 'error');
@@ -62,9 +67,11 @@ export default function WrapupCard({ refreshKey }) {
         <span style={label}>{dateLabel(wrapup.date)}</span>
       </div>
 
+      <ReportSources report={wrapup} />
+
       {wrapup.empty && (
         <p style={{ fontSize: 15, color: 'var(--muted)' }}>
-          Nothing completed and nothing left open today.
+          {sourceState.complete ? 'No completed or open tasks in the sources checked.' : 'No task results to show. This does not confirm that your day is clear.'}
           {wrapup.meetings.length > 0 && ` You had ${wrapup.meetings.length} ${wrapup.meetings.length === 1 ? 'meeting' : 'meetings'}.`}
         </p>
       )}

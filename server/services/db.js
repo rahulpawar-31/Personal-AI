@@ -25,6 +25,7 @@ import {
 import {
   createPostgresAlertStore, createJsonFileAlertStore,
 } from './stores/alertStore.js';
+import { createPostgresChatRequestStore, createJsonFileChatRequestStore } from './stores/chatRequestStore.js';
 
 const __dirname  = path.dirname(fileURLToPath(import.meta.url));
 const USERS_FILE = path.join(__dirname, '..', 'users.json');
@@ -34,6 +35,7 @@ const DIGESTS_FILE = path.join(__dirname, '..', 'digests.json');
 const SNOOZES_FILE = path.join(__dirname, '..', 'snoozes.json');
 const WRAPUPS_FILE = path.join(__dirname, '..', 'wrapups.json');
 const ALERTS_FILE  = path.join(__dirname, '..', 'alerts.json');
+const CHAT_REQUESTS_FILE = path.join(__dirname, '..', 'chat_requests.json');
 
 let pool = null;
 
@@ -44,6 +46,7 @@ let pendingActionStore = createJsonFilePendingActionStore(PENDING_ACTIONS_FILE);
 let briefStore         = createJsonFileBriefStore(BRIEF_PREFS_FILE, DIGESTS_FILE, WRAPUPS_FILE);
 let snoozeStore        = createJsonFileSnoozeStore(SNOOZES_FILE);
 let alertStore         = createJsonFileAlertStore(ALERTS_FILE);
+let chatRequestStore   = createJsonFileChatRequestStore(CHAT_REQUESTS_FILE);
 
 export function getPool() { return pool; }
 
@@ -127,6 +130,17 @@ export async function initDB() {
         )
       `);
 
+      // Claims survive failures; encrypted replay payloads contain personal data.
+      await pool.query(`CREATE TABLE IF NOT EXISTS chat_requests (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'processing', response TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (user_id, request_id)
+      )`);
+      await pool.query(`ALTER TABLE pending_actions ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMPTZ`);
+      await pool.query(`ALTER TABLE pending_actions ADD COLUMN IF NOT EXISTS execution_params JSONB`);
+
       // ── Morning brief: per-user settings plus the date of the last brief sent
       // (the once-a-day guard), and the latest digest so it survives a restart.
       await pool.query(`
@@ -146,6 +160,7 @@ export async function initDB() {
       await pool.query(`ALTER TABLE user_brief_prefs ADD COLUMN IF NOT EXISTS wrapup_enabled BOOLEAN NOT NULL DEFAULT FALSE`);
       await pool.query(`ALTER TABLE user_brief_prefs ADD COLUMN IF NOT EXISTS wrapup_time TEXT NOT NULL DEFAULT '17:30'`);
       await pool.query(`ALTER TABLE user_brief_prefs ADD COLUMN IF NOT EXISTS last_wrapup_date TEXT`);
+      await pool.query(`ALTER TABLE user_brief_prefs ADD COLUMN IF NOT EXISTS brief_attempt JSONB`);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS user_wrapups (
           user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -226,7 +241,12 @@ export async function initDB() {
   briefStore          = pool ? createPostgresBriefStore(pool) : createJsonFileBriefStore(BRIEF_PREFS_FILE, DIGESTS_FILE, WRAPUPS_FILE);
   snoozeStore         = pool ? createPostgresSnoozeStore(pool) : createJsonFileSnoozeStore(SNOOZES_FILE);
   alertStore          = pool ? createPostgresAlertStore(pool) : createJsonFileAlertStore(ALERTS_FILE);
+  chatRequestStore    = pool ? createPostgresChatRequestStore(pool) : createJsonFileChatRequestStore(CHAT_REQUESTS_FILE);
 }
+
+export async function dbClaimChatRequest(...args)    { return chatRequestStore.claim(...args); }
+export async function dbGetChatRequest(...args)      { return chatRequestStore.get(...args); }
+export async function dbCompleteChatRequest(...args) { return chatRequestStore.complete(...args); }
 
 // ─── User CRUD ────────────────────────────────────────────────────────────────
 
@@ -236,7 +256,13 @@ export async function dbFindById(id)                         { return userStore.
 export async function dbUpdateEmail(userId, email)           { return userStore.updateEmail(userId, email); }
 export async function dbUpdateRole(userId, role)             { return userStore.updateRole(userId, role); }
 export async function dbUpdatePasswordHash(userId, hash)     { return userStore.updatePasswordHash(userId, hash); }
-export async function dbDeleteUser(userId)                   { return userStore.deleteUser(userId); }
+export async function dbDeleteUser(userId) {
+  const result = await userStore.deleteUser(userId);
+  // PostgreSQL cascades; development IDs may be reused, so clear local replay
+  // records too before another account could inherit that numeric identity.
+  await chatRequestStore.deleteUser(userId);
+  return result;
+}
 export async function dbBumpTokenVersion(userId)             { return userStore.bumpTokenVersion(userId); }
 export async function dbFindByGoogleId(googleId)              { return userStore.findByGoogleId(googleId); }
 export async function dbFindByEmail(email)                   { return userStore.findByEmail(email); }
@@ -255,6 +281,10 @@ export async function dbGetBriefPrefs(userId)                 { return briefStor
 export async function dbSaveBriefPrefs(userId, patch)         { return briefStore.savePrefs(userId, patch); }
 export async function dbListBriefPrefs()                      { return briefStore.listPrefs(); }
 export async function dbClaimBrief(userId, date)              { return briefStore.claimBrief(userId, date); }
+export async function dbClaimBriefAttempt(userId, attempt, cutoffISO) { return briefStore.claimBriefAttempt(userId, attempt, cutoffISO); }
+export async function dbTransitionBriefAttempt(userId, attemptId, from, to, patch) { return briefStore.transitionBriefAttempt(userId, attemptId, from, to, patch); }
+export async function dbRecoverBriefAttempt(userId, cutoffISO) { return briefStore.recoverBriefAttempt(userId, cutoffISO); }
+export async function dbSaveBriefAttemptDigest(userId, attemptId, digest) { return briefStore.saveBriefAttemptDigest(userId, attemptId, digest); }
 export async function dbClaimCalendarCheck(userId, date)      { return briefStore.claimCalendarCheck(userId, date); }
 export async function dbClaimWrapup(userId, date)             { return briefStore.claimWrapup(userId, date); }
 export async function dbReleaseWrapup(userId, date)           { return briefStore.releaseWrapup(userId, date); }
@@ -278,9 +308,10 @@ export async function dbCreatePendingAction(userId, actionType, params, sourceMe
 }
 export async function dbGetPendingAction(userId, id)          { return pendingActionStore.getPendingAction(userId, id); }
 export async function dbListPendingActions(userId, status = 'pending') { return pendingActionStore.listPendingActions(userId, status); }
-export async function dbTransitionPendingAction(userId, id, fromStatus, toStatus, result = null) {
-  return pendingActionStore.transitionPendingAction(userId, id, fromStatus, toStatus, result);
+export async function dbTransitionPendingAction(userId, id, fromStatus, toStatus, result = null, executionParams = null) {
+  return pendingActionStore.transitionPendingAction(userId, id, fromStatus, toStatus, result, executionParams);
 }
+export async function dbRecoverPendingActions(userId, cutoffISO) { return pendingActionStore.recoverPendingActions(userId, cutoffISO); }
 
 // ─── Alerts (VIP mail, review requests) ───────────────────────────────────────
 

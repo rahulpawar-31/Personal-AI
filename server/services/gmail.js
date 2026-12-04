@@ -11,7 +11,7 @@ async function gmail(userId) {
 
 // ─── Read inbox ───────────────────────────────────────────────────────────────
 
-export async function getInbox(userId, maxResults = 10) {
+export async function getInbox(userId, maxResults = 10, { throwOnError = false } = {}) {
   try {
     const g   = await gmail(userId);
     const res = await g.users.messages.list({
@@ -22,7 +22,7 @@ export async function getInbox(userId, maxResults = 10) {
 
     const messages = res.data.messages ?? [];
     const emails   = await Promise.all(
-      messages.map(m => getEmail(userId, m.id))
+      messages.map(m => getEmail(userId, m.id, { throwOnError }))
     );
     return emails.filter(Boolean);
   } catch (err) {
@@ -32,11 +32,12 @@ export async function getInbox(userId, maxResults = 10) {
       throw authErr;
     }
     logger.error('services/gmail:33', '[gmail] getInbox:', err);
+    if (throwOnError) throw err;
     return [];
   }
 }
 
-export async function getEmail(userId, messageId) {
+export async function getEmail(userId, messageId, { throwOnError = false } = {}) {
   try {
     const g   = await gmail(userId);
     const res = await g.users.messages.get({ userId: 'me', id: messageId, format: 'full' });
@@ -58,6 +59,7 @@ export async function getEmail(userId, messageId) {
     };
   } catch (err) {
     logger.error('services/gmail:59', '[gmail] getEmail:', err);
+    if (throwOnError) throw err;
     return null;
   }
 }
@@ -124,9 +126,9 @@ function stripHtml(html) {
 
 // ─── Triage — batch all emails in ONE LLM call ───────────────────────────────
 
-export async function triageInbox(userId, maxResults = 15) {
+export async function triageInbox(userId, maxResults = 15, { throwOnError = false, apiKeys = {} } = {}) {
   // Let GOOGLE_AUTH_REQUIRED propagate — callers handle it
-  const emails = await getInbox(userId, maxResults);
+  const emails = await getInbox(userId, maxResults, { throwOnError });
   if (!emails.length) return [];
 
   // Build a compact numbered list — less tokens than JSON
@@ -138,13 +140,14 @@ export async function triageInbox(userId, maxResults = 15) {
 [{"i":0,"priority":"P1|P2|P3","urgencyScore":1-10,"intent":"one sentence","draftReply":"short reply or null if P3"}]`;
 
   try {
-    const results = await llm.classify(`Triage these emails:\n${list}`, schema);
+    const results = await llm.classify(`Triage these emails:\n${list}`, schema, apiKeys);
     const arr = Array.isArray(results) ? results : (results.emails ?? results.result ?? []);
     return emails
       .map((e, i) => ({ ...e, ...(arr.find(r => r.i === i) ?? { priority: 'P2', urgencyScore: 5, intent: '', draftReply: null }) }))
       .sort((a, b) => new Date(b.date) - new Date(a.date));
   } catch (err) {
     logger.error('services/gmail:146', '[gmail] triageInbox batch:', err);
+    if (throwOnError) throw err;
     return emails
       .map(e => ({ ...e, priority: 'P2', urgencyScore: 5, intent: '', draftReply: null }))
       .sort((a, b) => new Date(b.date) - new Date(a.date));

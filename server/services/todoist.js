@@ -47,8 +47,7 @@ export async function createTask(title, dueDateString = 'today', creds = {}) {
   return formatTask(await res.json());
 }
 
-// `throwOnError` is for callers that want to show the failure (the Tasks board);
-// the others (digest, chat) keep the old behaviour of an empty list.
+// Reports and the Tasks board opt into errors; other callers retain empty-list fallback.
 export async function getTasks(filter = 'today | overdue', creds = {}, { throwOnError = false } = {}) {
   if (!isConfigured(creds)) return [];
   try {

@@ -12,7 +12,7 @@ async function cal(userId) {
 
 // ─── Read events ──────────────────────────────────────────────────────────────
 
-export async function getUpcoming(userId, maxResults = 10) {
+export async function getUpcoming(userId, maxResults = 10, { throwOnError = false } = {}) {
   try {
     const c   = await cal(userId);
     const res = await c.events.list({
@@ -31,11 +31,12 @@ export async function getUpcoming(userId, maxResults = 10) {
       throw authErr;
     }
     logger.error('services/calendar:32', '[calendar] getUpcoming:', err);
+    if (throwOnError) throw err;
     return [];
   }
 }
 
-export async function getWeekEvents(userId) {
+export async function getWeekEvents(userId, { throwOnError = false } = {}) {
   try {
     const now  = new Date();
     const week = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -56,13 +57,14 @@ export async function getWeekEvents(userId) {
       throw authErr;
     }
     logger.error('services/calendar:57', '[calendar] getWeekEvents:', err);
+    if (throwOnError) throw err;
     return [];
   }
 }
 
 // Events that start between two instants, oldest first. Used by the end-of-day
 // wrap-up to list the meetings that already happened today.
-export async function getEventsBetween(userId, startISO, endISO) {
+export async function getEventsBetween(userId, startISO, endISO, { throwOnError = false } = {}) {
   try {
     const c   = await cal(userId);
     const res = await c.events.list({
@@ -76,6 +78,7 @@ export async function getEventsBetween(userId, startISO, endISO) {
     return (res.data.items ?? []).map(formatEvent);
   } catch (err) {
     logger.error('services/calendar:77', '[calendar] getEventsBetween:', err);
+    if (throwOnError) throw err;
     return [];
   }
 }
@@ -165,8 +168,8 @@ export async function createRecurringEvent(userId, title, days, time, durationMi
 
 // ─── Conflict detection ───────────────────────────────────────────────────────
 
-export async function scanConflicts(userId) {
-  const events    = await getWeekEvents(userId);
+export async function scanConflicts(userId, options = {}) {
+  const events    = await getWeekEvents(userId, options);
   const conflicts = [];
 
   // events are sorted by start time (getWeekEvents uses orderBy:'startTime'),

@@ -41,16 +41,17 @@ Return JSON:
 
 // ─── Changelog generator ──────────────────────────────────────────────────────
 
-export async function draftChangelog(since, creds = {}) {
+export async function draftChangelog(since, creds = {}, options = {}) {
   // Called with no repoHint — generateChangelog() aggregates merged PRs
   // across every configured repo in that case, rather than defaulting to
   // just the first one.
-  const markdown = await github.generateChangelog(since, undefined, creds);
+  const markdown = await github.generateChangelog(since, undefined, creds, options);
 
   const polished = await llm.generate(
     `Polish this raw changelog into a clean, readable GitHub release note. Keep all PR links. Add a one-line release summary at the top.\n\n${markdown}`,
     '',
-    'changelog'
+    'changelog',
+    { GEMINI_API_KEY: creds.GEMINI_API_KEY, GROQ_API_KEY: creds.GROQ_API_KEY }
   );
 
   return { type: 'changelog', markdown, polished };
