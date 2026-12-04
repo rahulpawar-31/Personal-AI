@@ -30,3 +30,5 @@ server/refresh_sessions.json
 !.env.example
 !.env.*.example
 server/memory_*.json
+server/access.json
+server/access.json.*.tmp

@@ -51,7 +51,7 @@ remove_data_files() {
   # tokens.json and memory.json are the legacy single-file formats the server
   # still migrates from: a real one would be adopted by the throwaway server's
   # first user (id 1), so they are set aside and removed like the rest.
-  rm -f "$SERVER_DIR/users.json" "$SERVER_DIR/integrations.json" "$SERVER_DIR/pending_actions.json" "$SERVER_DIR/refresh_sessions.json"
+  rm -f "$SERVER_DIR/users.json" "$SERVER_DIR/integrations.json" "$SERVER_DIR/pending_actions.json" "$SERVER_DIR/refresh_sessions.json" "$SERVER_DIR/access.json"
   rm -f "$SERVER_DIR/tokens.json" "$SERVER_DIR/memory.json"
   rm -f "$SERVER_DIR"/memory_*.json
   rm -rf "$SERVER_DIR/tokens"
@@ -66,7 +66,7 @@ BACKUP_DIR=""
 DATA_SET_ASIDE=0
 set_aside_data_files() {
   local f
-  for f in "$SERVER_DIR/users.json" "$SERVER_DIR/integrations.json" "$SERVER_DIR/pending_actions.json" "$SERVER_DIR/refresh_sessions.json" \
+  for f in "$SERVER_DIR/users.json" "$SERVER_DIR/integrations.json" "$SERVER_DIR/pending_actions.json" "$SERVER_DIR/refresh_sessions.json" "$SERVER_DIR/access.json" \
            "$SERVER_DIR/tokens.json" "$SERVER_DIR/memory.json" \
            "$SERVER_DIR"/memory_*.json "$SERVER_DIR/tokens"; do
     [[ -e "$f" ]] || continue
