@@ -11,35 +11,35 @@ function userKey(req) {
 
 // Digest runs are slow and hit multiple external APIs — 10 per hour per user.
 export const digestLimiter = rateLimit({
-  windowMs:        60 * 60 * 1000,
-  max:             10,
-  keyGenerator:    userKey,
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  keyGenerator: userKey,
   standardHeaders: 'draft-7',
-  legacyHeaders:   false,
-  message:         { error: 'Too many digest requests — try again in an hour.' },
-  skip:            (req) => !req.user, // only limit authenticated calls
+  legacyHeaders: false,
+  message: { error: 'Too many digest requests — try again in an hour.' },
+  skip: (req) => !req.user, // only limit authenticated calls
 });
 
 // Chat endpoints — 120 messages per minute per user.
 export const chatLimiter = rateLimit({
-  windowMs:        60 * 1000,
-  max:             120,
-  keyGenerator:    userKey,
+  windowMs: 60 * 1000,
+  max: 120,
+  keyGenerator: userKey,
   standardHeaders: 'draft-7',
-  legacyHeaders:   false,
-  message:         { error: 'Sending messages too fast — slow down a bit.' },
-  skip:            (req) => !req.user,
+  legacyHeaders: false,
+  message: { error: 'Sending messages too fast — slow down a bit.' },
+  skip: (req) => !req.user,
 });
 
 // Credential test/save — 30 per minute per user.
 export const credLimiter = rateLimit({
-  windowMs:        60 * 1000,
-  max:             30,
-  keyGenerator:    userKey,
+  windowMs: 60 * 1000,
+  max: 30,
+  keyGenerator: userKey,
   standardHeaders: 'draft-7',
-  legacyHeaders:   false,
-  message:         { error: 'Too many credential requests — try again shortly.' },
-  skip:            (req) => !req.user,
+  legacyHeaders: false,
+  message: { error: 'Too many credential requests — try again shortly.' },
+  skip: (req) => !req.user,
 });
 
 // Password change and account deletion both check the current password, so a
@@ -48,27 +48,27 @@ export const credLimiter = rateLimit({
 // change is never blocked. Keyed by user, not IP, so it holds whatever the
 // proxy setup does to req.ip.
 export const accountLimiter = rateLimit({
-  windowMs:               15 * 60 * 1000,
-  max:                    5,
-  keyGenerator:           userKey,
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  keyGenerator: userKey,
   skipSuccessfulRequests: true,
-  standardHeaders:        'draft-7',
-  legacyHeaders:          false,
-  message:                { error: 'Too many failed attempts — try again in 15 minutes.' },
-  skip:                   (req) => !req.user,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many failed attempts — try again in 15 minutes.' },
+  skip: (req) => !req.user,
 });
 
 // Anything that sends a message to someone else on the user's behalf (email,
 // Slack, LinkedIn webhook). One shared bucket so the routes cannot be used to
 // get around each other: 30 per hour per user.
 export const sendLimiter = rateLimit({
-  windowMs:        60 * 60 * 1000,
-  max:             30,
-  keyGenerator:    userKey,
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  keyGenerator: userKey,
   standardHeaders: 'draft-7',
-  legacyHeaders:   false,
-  message:         { error: 'Sending too many messages — try again later.' },
-  skip:            (req) => !req.user,
+  legacyHeaders: false,
+  message: { error: 'Sending too many messages — try again later.' },
+  skip: (req) => !req.user,
 });
 
 // Approving a queued send_email sends an email just like /api/email/send, so it
@@ -97,11 +97,11 @@ export function limitSendApprovals(getAction) {
 // of someone signing out, and kept apart from authLimiter so signing out does not
 // use up the login budget.
 export const logoutLimiter = rateLimit({
-  windowMs:        15 * 60 * 1000,
-  max:             60,
+  windowMs: 15 * 60 * 1000,
+  max: 60,
   standardHeaders: 'draft-7',
-  legacyHeaders:   false,
-  message:         { error: 'Too many sign-out requests — try again later.' },
+  legacyHeaders: false,
+  message: { error: 'Too many sign-out requests — try again later.' },
 });
 
 // Sign-in/signup/refresh, per address: 100 per 15 minutes. This only catches a
@@ -109,11 +109,20 @@ export const logoutLimiter = rateLimit({
 // shared proxy many people can share one address, and the limit that protects
 // a password is the per-account one below, which does not depend on the address.
 export const authLimiter = rateLimit({
-  windowMs:        15 * 60 * 1000,
-  max:             100,
+  windowMs: 15 * 60 * 1000,
+  max: 100,
   standardHeaders: 'draft-7',
-  legacyHeaders:   false,
-  message:         { error: 'Too many login attempts — try again later.' },
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts — try again later.' },
+});
+
+// Public account creation needs a tighter per-address cap than sign-in.
+export const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many account creations. Try again later.' },
 });
 
 // Failed sign-ins against one account: 10 per 15 minutes, whichever address they
@@ -128,14 +137,14 @@ export function loginAccountKey(req) {
 }
 
 export const loginAccountLimiter = rateLimit({
-  windowMs:               15 * 60 * 1000,
-  max:                    10,
-  keyGenerator:           loginAccountKey,
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: loginAccountKey,
   skipSuccessfulRequests: true,
   // Only a 401 (wrong credentials) is a failed sign-in. A 5xx from a database
   // outage is not the user's failure and must not use up the allowance.
-  requestWasSuccessful:   (req, res) => res.statusCode !== 401,
-  standardHeaders:        'draft-7',
-  legacyHeaders:          false,
-  message:                { error: 'Too many failed sign-ins for this account — try again in 15 minutes.' },
+  requestWasSuccessful: (req, res) => res.statusCode !== 401,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many failed sign-ins for this account — try again in 15 minutes.' },
 });

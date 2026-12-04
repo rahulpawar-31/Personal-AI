@@ -9,7 +9,7 @@ import * as userService from '../services/users.js';
 import * as integrations from '../services/integrations.js';
 import tracing from '../services/tracing.js';
 import { requireAuth } from '../middleware/auth.js';
-import { authLimiter, loginAccountLimiter, logoutLimiter } from '../middleware/rateLimiter.js';
+import { authLimiter, loginAccountLimiter, logoutLimiter, signupLimiter } from '../middleware/rateLimiter.js';
 import { getUserCreds } from '../lib/creds.js';
 import github from '../services/github.js';
 import { publicOrigin, frontendOrigin, isAllowedOrigin } from '../lib/env.js';
@@ -165,22 +165,16 @@ router.get('/api/auth/google/callback', async (req, res) => {
         if (existing) {
           // An editable or provisioned contact email is not proof of account ownership.
           return res.redirect(`${redirectBase}/?auth_error=signup_disabled`);
-        } else if (!userService.isSignupAllowed('', process.env.OWNER_USERNAME)) {
-          // Same P0 gate as password signup (server/services/users.js
-          // createUser) — no existing account matched this Google identity,
-          // so this would silently provision a brand-new account. In
-          // production (OWNER_USERNAME set) that's not allowed.
-          logger.warn(
-            'routes/auth:144',
-            `[auth/google/callback] rejected new-account provisioning via Google for unrecognized email (${email}) — signups are invite-only in production`
-          );
-          return res.redirect(`${redirectBase}/?auth_error=signup_disabled`);
         } else {
           const base = (email.split('@')[0] ?? name).replace(/\W/g, '').slice(0, 28) || 'user';
           let username = base;
           const MAX_ATTEMPTS = 20; // bounded so a pathological collision streak can't hang the request forever
           let attempt = 1;
           for (; attempt <= MAX_ATTEMPTS; attempt += 1) {
+            if (!userService.isSignupAllowed(username, process.env.OWNER_USERNAME)) {
+              username = `${base}_${attempt}`;
+              continue;
+            }
             try {
               // Each retry depends on whether the previous username was taken —
               // inherently sequential, can't be parallelized.
@@ -256,15 +250,26 @@ router.post('/api/auth/google/disconnect', requireAuth, async (req, res) => {
 
 // ─── Account auth ─────────────────────────────────────────────────────────────
 
-router.post('/api/auth/signup', authLimiter, async (req, res) => {
+router.post('/api/auth/signup', authLimiter, signupLimiter, async (req, res) => {
+  let created = false;
   try {
     const { username, password, email } = req.body;
     const user = await userService.createUser(username, password, email);
+    created = true;
     const token = userService.signToken(user);
     await userService.setRefreshCookie(res, user);
     res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role ?? null } });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    if (created) {
+      userService.clearRefreshCookie(res);
+      logger.error('routes/auth:signup-session', err);
+      return res
+        .status(503)
+        .json({ code: 'ACCOUNT_CREATED_SIGN_IN_REQUIRED', error: 'Your account was created. Sign in with your username and password to continue.' });
+    }
+    if (err instanceof userService.SignupError) return res.status(400).json({ error: err.message });
+    logger.error('routes/auth:signup', err);
+    res.status(503).json({ error: 'Account creation is temporarily unavailable. Please try again.' });
   }
 });
 

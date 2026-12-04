@@ -17,7 +17,7 @@ import {
   dbLinkGoogleId,
   dbCreateGoogleUser,
 } from './db.js';
-import { isHttps, isProduction } from '../lib/env.js';
+import { isHttps } from '../lib/env.js';
 import { refreshSessions } from './refreshSessions.js';
 import { isValidRole } from '../lib/roles.js';
 
@@ -35,29 +35,36 @@ export function getJwtSecret() {
 }
 
 const SALT_ROUNDS = 12;
+export class SignupError extends Error {}
 
 // Owner names are public identifiers, not proof that a caller owns a deploy.
-export function isSignupAllowed(_username, ownerUsername, env = process.env) {
-  return !isProduction(env) && !ownerUsername?.trim();
+export function isSignupAllowed(_username, ownerUsername) {
+  // The owner account is provisioned separately; public registration never grants ownership.
+  return !_username?.trim() || _username.trim().toLowerCase() !== ownerUsername?.trim().toLowerCase();
 }
 
 export async function createUser(username, password, email) {
-  if (!username?.trim()) throw new Error('Username is required');
-  if (!/^\w{3,32}$/.test(username.trim())) throw new Error('Username must be 3–32 characters (letters, numbers, underscores)');
-  if (!password?.trim()) throw new Error('Password cannot be blank or only spaces');
-  if (password.length < 8) throw new Error('Password must be at least 8 characters');
+  if (typeof username !== 'string' || !username.trim()) throw new SignupError('Username is required');
+  if (!/^\w{3,32}$/.test(username.trim())) throw new SignupError('Username must be 3–32 characters (letters, numbers, underscores)');
+  if (typeof password !== 'string' || !password.trim()) throw new SignupError('Password cannot be blank or only spaces');
+  if (password.length < 8) throw new SignupError('Password must be at least 8 characters');
+  if (Buffer.byteLength(password, 'utf8') > 72) throw new SignupError('Password must be at most 72 bytes');
+  if (email && (typeof email !== 'string' || email.trim().length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())))
+    throw new SignupError('Enter a valid email address');
 
   // Initial ownership is established out of band by scripts/provision-owner.js.
   if (!isSignupAllowed(username, process.env.OWNER_USERNAME)) {
-    throw new Error('Signups are currently invite-only.');
+    throw new SignupError('That username is reserved. Choose another.');
   }
 
   const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
   try {
-    return await dbCreateUser({ username: username.trim(), email: email?.trim() || null, passwordHash });
+    return await dbCreateUser({ username: username.trim(), email: email?.trim().toLowerCase() || null, passwordHash });
   } catch (err) {
     if (err.code === '23505' || err.message?.includes('unique') || err.message?.includes('already taken')) {
-      throw new Error('Username already taken — please choose another');
+      throw new SignupError(
+        err.constraint === 'users_email_key' ? 'This email already has an account. Sign in instead.' : 'Username already taken — please choose another'
+      );
     }
     throw err;
   }
