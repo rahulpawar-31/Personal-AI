@@ -16,7 +16,6 @@ import { securityHeaders } from './middleware/securityHeaders.js';
 import { assertProductionConfig } from './lib/startupConfig.js';
 
 import authRoutes from './routes/auth.js';
-import accessRoutes from './routes/access.js';
 import accountRoutes from './routes/account.js';
 import credentialsRoutes from './routes/credentials.js';
 import chatRoutes from './routes/chat.js';
@@ -63,7 +62,6 @@ app.use(cookieParser());
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
 app.use(authRoutes);
-app.use(accessRoutes);
 app.use(accountRoutes);
 app.use(credentialsRoutes);
 app.use(chatRoutes);
