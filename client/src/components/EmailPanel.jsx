@@ -165,7 +165,8 @@ export default function EmailPanel({ connected, refreshKey, onConnectGoogle, onG
   const [replying,   setReplying]   = useState(false);
   const stacked = useMediaQuery('(max-width: 900px)');
   // Scoped per user so one account never reads another's cached emails.
-  const cache = useCache(`devos_emails_${userId ?? 'anon'}`, TTL_30MIN);
+  // Older cache entries could contain [] from a failed Gmail request.
+  const cache = useCache(`devos_emails_v2_${userId ?? 'anon'}`, TTL_30MIN);
 
   useEffect(() => {
     if (!connected) return;
