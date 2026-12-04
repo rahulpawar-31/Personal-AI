@@ -10,35 +10,62 @@ const trello = (await import('../services/trello.js')).default;
 
 const NOW = '2026-12-03T09:00:00.000Z';
 const clock = () => new Date(NOW);
-const creds = { TODOIST_API_KEY: 'synthetic', NOTION_API_KEY: 'synthetic', NOTION_TASKS_DB_ID: 'tasks', GITHUB_TOKEN: 'synthetic', GITHUB_REPOS: 'example/one', TRELLO_API_KEY: 'synthetic', TRELLO_TOKEN: 'synthetic', TRELLO_BOARD_ID: 'board' };
+const creds = {
+  TODOIST_API_KEY: 'synthetic',
+  NOTION_API_KEY: 'synthetic',
+  NOTION_TASKS_DB_ID: 'tasks',
+  GITHUB_TOKEN: 'synthetic',
+  GITHUB_REPOS: 'example/one',
+  TRELLO_API_KEY: 'synthetic',
+  TRELLO_TOKEN: 'synthetic',
+  TRELLO_BOARD_ID: 'board',
+};
 function digestDeps(overrides = {}) {
   return {
-    creds: async () => creds, connected: () => true,
-    emails: async () => [], events: async () => [], conflicts: async () => [],
-    notionTasks: async () => [], todoistTasks: async () => [], stalePRs: async () => [],
-    staleCards: async () => [], content: async () => [], ...overrides,
+    creds: async () => creds,
+    connected: () => true,
+    emails: async () => [],
+    events: async () => [],
+    conflicts: async () => [],
+    notionTasks: async () => [],
+    todoistTasks: async () => [],
+    stalePRs: async () => [],
+    staleCards: async () => [],
+    content: async () => [],
+    ...overrides,
   };
 }
-const fail = async () => { throw new Error('provider failed with Bearer synthetic-secret-value'); };
+const fail = async () => {
+  throw new Error('provider failed with Bearer synthetic-secret-value');
+};
 
 test('one failed digest source preserves the successful sources and has no false fetch time', async () => {
-  const report = await buildDigest(1, { now: clock, deps: digestDeps({
-    notionTasks: fail, todoistTasks: async () => [{ id: 't', title: 'Still available', source: 'todoist' }],
-  }) });
+  const report = await buildDigest(1, {
+    now: clock,
+    deps: digestDeps({
+      notionTasks: fail,
+      todoistTasks: async () => [{ id: 't', title: 'Still available', source: 'todoist' }],
+    }),
+  });
   assert.equal(report.coverage.status, 'partial');
   assert.equal(report.sources.notion.status, 'error');
   assert.equal(report.sources.notion.fetchedAt, null);
   assert.equal(report.sources.notion.checkedAt, NOW);
   assert.equal(report.sources.todoist.fetchedAt, NOW);
   assert.equal(report.sources.todoist.status, 'ok');
-  assert.deepEqual(report.tasks.tasks.map(t => t.title), ['Still available']);
+  assert.deepEqual(
+    report.tasks.tasks.map((t) => t.title),
+    ['Still available']
+  );
   assert.equal(report.sources.gmail.status, 'empty');
   assert.match(report.sources.gmail.coverage, /15 unread/);
   assert.doesNotMatch(JSON.stringify(report), /synthetic-secret-value|Bearer/);
 });
 
 test('all connected sources failing is unavailable rather than a successful empty report', async () => {
-  const deps = digestDeps(Object.fromEntries(['emails', 'events', 'conflicts', 'notionTasks', 'todoistTasks', 'stalePRs', 'staleCards', 'content'].map(key => [key, fail])));
+  const deps = digestDeps(
+    Object.fromEntries(['emails', 'events', 'conflicts', 'notionTasks', 'todoistTasks', 'stalePRs', 'staleCards', 'content'].map((key) => [key, fail]))
+  );
   const report = await buildDigest(1, { now: clock, deps });
   assert.equal(report.coverage.status, 'unavailable');
   assert.equal(report.coverage.checkedSources, 0);
@@ -53,7 +80,7 @@ test('genuinely empty successful reads and disconnected tools have different sta
   assert.equal(reportCaveat(empty), '');
   const disconnected = await buildDigest(1, { now: clock, deps: digestDeps({ creds: async () => ({}), connected: () => false, emails: fail }) });
   assert.equal(disconnected.coverage.status, 'not_connected');
-  assert.ok(Object.values(disconnected.sources).every(s => s.status === 'not_connected' && s.fetchedAt === null));
+  assert.ok(Object.values(disconnected.sources).every((s) => s.status === 'not_connected' && s.fetchedAt === null));
   assert.match(reportCaveat(disconnected), /No report sources are connected/);
 });
 
@@ -63,8 +90,9 @@ test('credential-store failures fail the report instead of mislabelling all tool
 
 test('source metadata and results are isolated between users', async () => {
   const deps = digestDeps({
-    creds: async uid => ({ TODOIST_API_KEY: `synthetic-${uid}` }), connected: () => false,
-    todoistTasks: async c => [{ id: c.TODOIST_API_KEY, title: c.TODOIST_API_KEY }],
+    creds: async (uid) => ({ TODOIST_API_KEY: `synthetic-${uid}` }),
+    connected: () => false,
+    todoistTasks: async (c) => [{ id: c.TODOIST_API_KEY, title: c.TODOIST_API_KEY }],
   });
   const [a, b] = await Promise.all([buildDigest(1, { deps }), buildDigest(2, { deps })]);
   assert.equal(a.tasks.tasks[0].id, 'synthetic-1');
@@ -84,15 +112,26 @@ test('each source records completion time separately from report generation', as
 
 function wrapupDeps(overrides = {}) {
   return {
-    timezone: async () => 'UTC', creds: async () => creds, connected: () => true,
-    todoistDone: async () => [], todoistOpen: async () => [], notionDone: async () => [], notionOpen: async () => [], events: async () => [], ...overrides,
+    timezone: async () => 'UTC',
+    creds: async () => creds,
+    connected: () => true,
+    todoistDone: async () => [],
+    todoistOpen: async () => [],
+    notionDone: async () => [],
+    notionOpen: async () => [],
+    events: async () => [],
+    ...overrides,
   };
 }
 
 test('partial wrap-ups warn in Slack and copied standup, including after moving a task', async () => {
-  const report = await buildWrapup(1, { now: clock(), deps: wrapupDeps({
-    todoistDone: fail, notionOpen: async () => [{ id: 'n', title: 'Available', status: 'In progress', source: 'notion' }],
-  }) });
+  const report = await buildWrapup(1, {
+    now: clock(),
+    deps: wrapupDeps({
+      todoistDone: fail,
+      notionOpen: async () => [{ id: 'n', title: 'Available', status: 'In progress', source: 'notion' }],
+    }),
+  });
   assert.equal(report.coverage.status, 'partial');
   assert.match(report.standup, /^Incomplete report: Todoist completed tasks/);
   assert.match(formatWrapupSlack(report), /Incomplete report/);
@@ -101,7 +140,10 @@ test('partial wrap-ups warn in Slack and copied standup, including after moving 
 });
 
 test('an all-error empty wrap-up does not claim nothing remains open', async () => {
-  const report = await buildWrapup(1, { now: clock(), deps: wrapupDeps({ todoistDone: fail, todoistOpen: fail, notionDone: fail, notionOpen: fail, events: fail }) });
+  const report = await buildWrapup(1, {
+    now: clock(),
+    deps: wrapupDeps({ todoistDone: fail, todoistOpen: fail, notionDone: fail, notionOpen: fail, events: fail }),
+  });
   assert.equal(report.empty, true);
   assert.equal(report.coverage.status, 'unavailable');
   assert.match(formatWrapupSlack(report), /Incomplete report/);
@@ -123,7 +165,10 @@ test('strict GitHub and Trello readers propagate failures which default callers 
     await assert.rejects(github.getMergedPRs(undefined, undefined, creds, { throwOnError: true }), /503/);
     assert.deepEqual(await trello.getCards(creds), []);
     await assert.rejects(trello.scanStaleCards(5, creds, { throwOnError: true }), /503/);
-  } finally { globalThis.fetch = original; console.error = originalError; }
+  } finally {
+    globalThis.fetch = original;
+    console.error = originalError;
+  }
 });
 
 test('strict Google readers surface missing access instead of a successful empty result', async () => {
@@ -139,7 +184,9 @@ test('strict Google readers surface missing access instead of a successful empty
     await assert.rejects(calendar.getEventsBetween(absentUser, NOW, NOW, { throwOnError: true }));
     await assert.rejects(calendar.getUpcoming(absentUser, 5, { throwOnError: true }));
     await assert.rejects(calendar.scanConflicts(absentUser, { throwOnError: true }));
-  } finally { console.error = originalError; }
+  } finally {
+    console.error = originalError;
+  }
 });
 
 test('strict Notion completed-task reads report query failures', async () => {
@@ -147,10 +194,15 @@ test('strict Notion completed-task reads report query failures', async () => {
   const notion = await import('../services/notion.js');
   const request = Client.prototype.request;
   const originalError = console.error;
-  Client.prototype.request = async () => { throw new Error('synthetic Notion query failure'); };
+  Client.prototype.request = async () => {
+    throw new Error('synthetic Notion query failure');
+  };
   console.error = () => {};
   try {
     assert.deepEqual(await notion.getCompletedSince(creds, NOW), []);
     await assert.rejects(notion.getCompletedSince(creds, NOW, { throwOnError: true }), /synthetic Notion query failure/);
-  } finally { Client.prototype.request = request; console.error = originalError; }
+  } finally {
+    Client.prototype.request = request;
+    console.error = originalError;
+  }
 });

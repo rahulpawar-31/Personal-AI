@@ -5,7 +5,16 @@ import { reportSourceState } from '../reportSources.js';
 import ReportSources from './ReportSources.jsx';
 
 const card = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16 };
-const smallButton = { flex: 'none', minHeight: 36, padding: '0 14px', border: '1px solid var(--border-strong)', borderRadius: 10, background: 'var(--surface)', fontSize: 13.5, fontWeight: 500 };
+const smallButton = {
+  flex: 'none',
+  minHeight: 36,
+  padding: '0 14px',
+  border: '1px solid var(--border-strong)',
+  borderRadius: 10,
+  background: 'var(--surface)',
+  fontSize: 13.5,
+  fontWeight: 500,
+};
 const label = { fontFamily: 'var(--font-mono)', fontSize: 11.5, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--muted)' };
 
 // A wrap-up older than this is yesterday's, so the card hides itself.
@@ -25,10 +34,15 @@ export default function WrapupCard({ refreshKey }) {
   useEffect(() => {
     let alive = true;
     apiFetch('/api/wrapup/latest')
-      .then(r => (r.ok ? r.json() : null))
-      .then(w => { if (alive) setWrapup(w); return undefined; })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((w) => {
+        if (alive) setWrapup(w);
+        return undefined;
+      })
       .catch(() => {});
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+    };
   }, [refreshKey]);
 
   if (!wrapup || Date.now() - Date.parse(wrapup.generatedAt) > SHOW_FOR_MS) return null;
@@ -40,7 +54,10 @@ export default function WrapupCard({ refreshKey }) {
     try {
       const r = await apiFetch('/api/wrapup/move-to-tomorrow', { method: 'POST', body: JSON.stringify({ taskId: String(task.id) }) });
       const d = await r.json();
-      if (!r.ok) { toast(d.error || 'Could not move that task', 'error'); return; }
+      if (!r.ok) {
+        toast(d.error || 'Could not move that task', 'error');
+        return;
+      }
       setWrapup(d);
       toast('Moved to tomorrow');
     } catch (e) {
@@ -71,7 +88,9 @@ export default function WrapupCard({ refreshKey }) {
 
       {wrapup.empty && (
         <p style={{ fontSize: 15, color: 'var(--muted)' }}>
-          {sourceState.complete ? 'No completed or open tasks in the sources checked.' : 'No task results to show. This does not confirm that your day is clear.'}
+          {sourceState.complete
+            ? 'No completed or open tasks in the sources checked.'
+            : 'No task results to show. This does not confirm that your day is clear.'}
           {wrapup.meetings.length > 0 && ` You had ${wrapup.meetings.length} ${wrapup.meetings.length === 1 ? 'meeting' : 'meetings'}.`}
         </p>
       )}
@@ -79,10 +98,15 @@ export default function WrapupCard({ refreshKey }) {
       {wrapup.done.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={label}>Done today · {wrapup.done.length}</span>
-          {wrapup.done.map(t => <span key={`${t.source}-${t.id}`} style={{ fontSize: 14.5 }}>{t.title}</span>)}
-          {wrapup.done.some(t => t.source === 'notion') && (
+          {wrapup.done.map((t) => (
+            <span key={`${t.source}-${t.id}`} style={{ fontSize: 14.5 }}>
+              {t.title}
+            </span>
+          ))}
+          {wrapup.done.some((t) => t.source === 'notion') && (
             <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-              Notion does not record when a task was finished, so its tasks are counted when they were last edited today. They are left out of the standup draft.
+              Notion does not record when a task was finished, so its tasks are counted when they were last edited today. They are left out of the standup
+              draft.
             </span>
           )}
         </div>
@@ -91,7 +115,7 @@ export default function WrapupCard({ refreshKey }) {
       {wrapup.open.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={label}>Still open · {wrapup.open.length}</span>
-          {wrapup.open.map(t => (
+          {wrapup.open.map((t) => (
             <div key={`${t.source}-${t.id}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px' }}>
               <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 14.5 }}>{t.title}</span>
               {t.canMove && (
@@ -107,7 +131,11 @@ export default function WrapupCard({ refreshKey }) {
       {wrapup.meetings.length > 0 && !wrapup.empty && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={label}>Meetings · {wrapup.meetings.length}</span>
-          {wrapup.meetings.map(m => <span key={m.id ?? `${m.start}-${m.title}`} style={{ fontSize: 14.5 }}>{m.title}</span>)}
+          {wrapup.meetings.map((m) => (
+            <span key={m.id ?? `${m.start}-${m.title}`} style={{ fontSize: 14.5 }}>
+              {m.title}
+            </span>
+          ))}
         </div>
       )}
 
@@ -115,9 +143,13 @@ export default function WrapupCard({ refreshKey }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <span style={label}>Standup draft</span>
-            <button type="button" onClick={copyStandup} style={smallButton}>Copy</button>
+            <button type="button" onClick={copyStandup} style={smallButton}>
+              Copy
+            </button>
           </div>
-          <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 14, lineHeight: 1.5, color: 'var(--text-2)' }}>{wrapup.standup}</pre>
+          <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 14, lineHeight: 1.5, color: 'var(--text-2)' }}>
+            {wrapup.standup}
+          </pre>
         </div>
       )}
     </section>

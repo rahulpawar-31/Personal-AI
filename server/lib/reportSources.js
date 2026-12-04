@@ -15,8 +15,8 @@ export async function readReportSource({ label, connected = true, coverage, read
 
 export function reportCoverage(sources) {
   const rows = Object.values(sources);
-  const connected = rows.filter(s => s.status !== 'not_connected');
-  const failed = connected.filter(s => s.status === 'error');
+  const connected = rows.filter((s) => s.status !== 'not_connected');
+  const failed = connected.filter((s) => s.status === 'error');
   return {
     status: connected.length === 0 ? 'not_connected' : failed.length === connected.length ? 'unavailable' : failed.length ? 'partial' : 'complete',
     checkedSources: connected.length - failed.length,
@@ -27,8 +27,8 @@ export function reportCoverage(sources) {
 export function reportCaveat(report) {
   const sources = Object.values(report.sources ?? {});
   if (!sources.length) return 'Source coverage was not recorded for this saved report. Refresh it before relying on an empty result.';
-  const failed = sources.filter(s => s.status === 'error');
-  if (failed.length) return `Incomplete report: ${failed.map(s => s.label).join(', ')} could not be checked.`;
-  if (sources.every(s => s.status === 'not_connected')) return 'No report sources are connected. Connect a tool in Settings.';
+  const failed = sources.filter((s) => s.status === 'error');
+  if (failed.length) return `Incomplete report: ${failed.map((s) => s.label).join(', ')} could not be checked.`;
+  if (sources.every((s) => s.status === 'not_connected')) return 'No report sources are connected. Connect a tool in Settings.';
   return '';
 }

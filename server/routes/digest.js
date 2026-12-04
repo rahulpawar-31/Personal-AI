@@ -64,7 +64,9 @@ function inQueue(key, job) {
   const run = (moveQueues.get(key) ?? Promise.resolve()).then(job, job);
   const tail = run.catch(() => {});
   moveQueues.set(key, tail);
-  tail.then(() => { if (moveQueues.get(key) === tail) moveQueues.delete(key); });
+  tail.then(() => {
+    if (moveQueues.get(key) === tail) moveQueues.delete(key);
+  });
   return run;
 }
 
@@ -78,7 +80,7 @@ router.post('/api/wrapup/move-to-tomorrow', requireAuth, async (req, res) => {
   try {
     const result = await inQueue(String(uid), async () => {
       const saved = await getLatestWrapup(uid);
-      const item  = saved?.open?.find(t => String(t.id) === taskId);
+      const item = saved?.open?.find((t) => String(t.id) === taskId);
       if (!item?.canMove) return { status: 400, body: { error: 'That task cannot be moved to tomorrow' } };
       const moved = await todoist.updateTask(taskId, { dueDate: nextDate(saved.date) }, await getUserCreds(uid));
       if (!moved) return { status: 400, body: { error: 'Todoist is not connected' } };
@@ -112,9 +114,11 @@ router.get('/api/digest/settings', requireAuth, async (req, res) => {
 
 router.post('/api/digest/delivery/reconcile', requireAuth, digestLimiter, async (req, res) => {
   const body = req.body ?? {};
-  if (!['sent', 'not_sent'].includes(body.outcome)
-    || (body.attemptId !== undefined && (typeof body.attemptId !== 'string' || body.attemptId.length > 100))
-    || Object.keys(body).some(key => !['outcome', 'attemptId'].includes(key))) {
+  if (
+    !['sent', 'not_sent'].includes(body.outcome) ||
+    (body.attemptId !== undefined && (typeof body.attemptId !== 'string' || body.attemptId.length > 100)) ||
+    Object.keys(body).some((key) => !['outcome', 'attemptId'].includes(key))
+  ) {
     return res.status(400).json({ error: 'Check Slack, then choose sent or not_sent.' });
   }
   try {
@@ -122,13 +126,23 @@ router.post('/api/digest/delivery/reconcile', requireAuth, digestLimiter, async 
     await dbRecoverBriefAttempt(uid, new Date(Date.now() - ABANDONED_EXECUTION_MS).toISOString());
     const row = await dbGetBriefPrefs(uid);
     const current = row?.briefAttempt;
-    const attempt = !body.attemptId || body.attemptId === current?.id ? current
-      : current?.previousUnconfirmed?.find(item => item.id === body.attemptId);
-    if (!attempt || !(await dbTransitionBriefAttempt(uid, attempt.id, 'unknown', body.outcome === 'sent' ? 'complete' : 'not_delivered', {
-      reconciled: true, reportedByUser: true, reportedOutcome: body.outcome, error: null, updatedAt: new Date().toISOString(),
-    }))) return res.status(409).json({ error: 'This delivery has no unknown outcome to resolve.' });
+    const attempt = !body.attemptId || body.attemptId === current?.id ? current : current?.previousUnconfirmed?.find((item) => item.id === body.attemptId);
+    if (
+      !attempt ||
+      !(await dbTransitionBriefAttempt(uid, attempt.id, 'unknown', body.outcome === 'sent' ? 'complete' : 'not_delivered', {
+        reconciled: true,
+        reportedByUser: true,
+        reportedOutcome: body.outcome,
+        error: null,
+        updatedAt: new Date().toISOString(),
+      }))
+    )
+      return res.status(409).json({ error: 'This delivery has no unknown outcome to resolve.' });
     res.json(briefSettingsResponse(await dbGetBriefPrefs(uid)));
-  } catch (error) { logger.error('brief.reconcile.failed', error); res.status(503).json({ error: 'Could not record the checked delivery' }); }
+  } catch (error) {
+    logger.error('brief.reconcile.failed', error);
+    res.status(503).json({ error: 'Could not record the checked delivery' });
+  }
 });
 
 router.put('/api/digest/settings', requireAuth, async (req, res) => {

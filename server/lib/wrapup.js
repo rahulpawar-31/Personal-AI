@@ -21,9 +21,7 @@ import { getUserTimezone } from './userTimezone.js';
 import { dueBriefDate, effectiveSettings } from './briefSchedule.js';
 import { zonedInstant, localDate } from './zonedTime.js';
 import { readReportSource, reportCoverage, reportCaveat } from './reportSources.js';
-import {
-  dbListUsers, dbListBriefPrefs, dbClaimWrapup, dbReleaseWrapup, dbSaveWrapup, dbGetWrapup,
-} from '../services/db.js';
+import { dbListUsers, dbListBriefPrefs, dbClaimWrapup, dbReleaseWrapup, dbSaveWrapup, dbGetWrapup } from '../services/db.js';
 
 // How many items of each kind a message lists before saying "and N more".
 export const MAX_LISTED = 8;
@@ -40,9 +38,9 @@ export function completedSince(tasks, startISO) {
   const start = Date.parse(startISO);
   const seen = new Set();
   return tasks
-    .filter(t => t?.completedAt && Date.parse(t.completedAt) >= start)
+    .filter((t) => t?.completedAt && Date.parse(t.completedAt) >= start)
     .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))
-    .filter(t => {
+    .filter((t) => {
       const key = `${t.source}:${t.id}`;
       if (seen.has(key)) return false;
       seen.add(key);
@@ -52,15 +50,15 @@ export function completedSince(tasks, startISO) {
 
 // The app's own focus blocks (see calendar.blockFocusTime) are time the user
 // set aside, not meetings.
-const isFocusBlock = e => String(e.title ?? '').startsWith('Focus — ');
+const isFocusBlock = (e) => String(e.title ?? '').startsWith('Focus — ');
 
 // Meetings that have finished: timed events (not all-day) that ended by `now`,
 // leaving out ones the user declined and the app's own focus blocks.
 export function meetingsSoFar(events, now) {
   return events
-    .filter(e => e?.start && String(e.start).includes('T') && e.end && Date.parse(e.end) <= now.getTime())
-    .filter(e => !e.declined && !isFocusBlock(e))
-    .map(e => ({ id: e.id, title: e.title, start: e.start, end: e.end }));
+    .filter((e) => e?.start && String(e.start).includes('T') && e.end && Date.parse(e.end) <= now.getTime())
+    .filter((e) => !e.declined && !isFocusBlock(e))
+    .map((e) => ({ id: e.id, title: e.title, start: e.start, end: e.end }));
 }
 
 // The calendar date after `date` ('YYYY-MM-DD'), for "move to tomorrow": the
@@ -87,23 +85,27 @@ export function isOpenToday(t) {
 // its title, and then hides at most one open recurring task: two different
 // recurring tasks with the same title are not both hidden by finishing one.
 export function withoutDoneRecurring(open, done) {
-  const doneTodoist = done.filter(t => t.source === 'todoist');
-  const isRecurring = t => t.source === 'todoist' && t.recurring;
-  const doneIds     = new Set(doneTodoist.map(t => String(t.id)));
-  const openIds     = new Set(open.filter(isRecurring).map(t => String(t.id)));
-  const hidden      = new Set(open.filter(t => isRecurring(t) && doneIds.has(String(t.id))));
+  const doneTodoist = done.filter((t) => t.source === 'todoist');
+  const isRecurring = (t) => t.source === 'todoist' && t.recurring;
+  const doneIds = new Set(doneTodoist.map((t) => String(t.id)));
+  const openIds = new Set(open.filter(isRecurring).map((t) => String(t.id)));
+  const hidden = new Set(open.filter((t) => isRecurring(t) && doneIds.has(String(t.id))));
   // Done items that matched an open task by id are accounted for; the rest are
   // matched by title, one open recurring task per done item.
-  const byTitle = doneTodoist.filter(t => !openIds.has(String(t.id)));
+  const byTitle = doneTodoist.filter((t) => !openIds.has(String(t.id)));
   for (const d of byTitle) {
-    const match = open.find(t => isRecurring(t) && !hidden.has(t) && t.title === d.title);
+    const match = open.find((t) => isRecurring(t) && !hidden.has(t) && t.title === d.title);
     if (match) hidden.add(match);
   }
-  return open.filter(t => !hidden.has(t));
+  return open.filter((t) => !hidden.has(t));
 }
 
 const more = (total, shown) => (total > shown ? ` (+${total - shown} more)` : '');
-const titles = (list, n = MAX_LISTED) => list.slice(0, n).map(i => i.title).join('; ') + more(list.length, n);
+const titles = (list, n = MAX_LISTED) =>
+  list
+    .slice(0, n)
+    .map((i) => i.title)
+    .join('; ') + more(list.length, n);
 
 // Notion does not record when a task was finished, so its "done today" is "edited
 // today" (see notion.getCompletedSince). That is fine to show with a caveat, but
@@ -114,10 +116,10 @@ export const NOTION_DONE_NOTE = 'Notion does not record when a task was finished
 export function standupDraft({ done, open, meetings, sources }) {
   const caveat = sources ? reportCaveat({ sources }) : '';
   const lines = caveat ? [caveat] : [];
-  const doneForStandup = done.filter(t => t.source !== 'notion');
+  const doneForStandup = done.filter((t) => t.source !== 'notion');
   if (doneForStandup.length) lines.push(`Done: ${titles(doneForStandup)}`);
   if (meetings.length) lines.push(`Meetings: ${titles(meetings)}`);
-  if (open.length)     lines.push(`Carrying over: ${titles(open)}`);
+  if (open.length) lines.push(`Carrying over: ${titles(open)}`);
   return lines.join('\n');
 }
 
@@ -125,9 +127,12 @@ export function standupDraft({ done, open, meetings, sources }) {
 // have no due date to change. A recurring Todoist task stays put too, because
 // giving it a new due date would turn it into a one-off.
 export function composeWrapup({ date, now = new Date(), done = [], open = [], meetings = [], sources }) {
-  const doneItems = done.map(t => ({ id: t.id, title: t.title, source: t.source }));
-  const openItems = open.map(t => ({
-    id: t.id, title: t.title, source: t.source, due: t.due ?? null,
+  const doneItems = done.map((t) => ({ id: t.id, title: t.title, source: t.source }));
+  const openItems = open.map((t) => ({
+    id: t.id,
+    title: t.title,
+    source: t.source,
+    due: t.due ?? null,
     canMove: t.source === 'todoist' && !t.recurring,
   }));
   return {
@@ -145,7 +150,7 @@ export function composeWrapup({ date, now = new Date(), done = [], open = [], me
 
 // Drops one open task after it has been moved to tomorrow.
 export function withoutOpenTask(wrapup, taskId) {
-  const open = wrapup.open.filter(t => String(t.id) !== String(taskId));
+  const open = wrapup.open.filter((t) => String(t.id) !== String(taskId));
   const next = { ...wrapup, open };
   next.empty = next.done.length === 0 && open.length === 0;
   next.standup = standupDraft({ done: next.done, open, meetings: next.meetings, sources: next.sources });
@@ -155,14 +160,14 @@ export function withoutOpenTask(wrapup, taskId) {
 function dateLabel(date) {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', {
-    weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
   });
 }
 
-const bullets = (list, n = MAX_LISTED) => [
-  ...list.slice(0, n).map(i => `• ${i.title}`),
-  ...(list.length > n ? [`…and ${list.length - n} more`] : []),
-];
+const bullets = (list, n = MAX_LISTED) => [...list.slice(0, n).map((i) => `• ${i.title}`), ...(list.length > n ? [`…and ${list.length - n} more`] : [])];
 
 // The Slack message.
 export function formatWrapupSlack(w) {
@@ -175,42 +180,67 @@ export function formatWrapupSlack(w) {
       : `${head}\nNo completed or open tasks in the sources checked.${met}`;
   }
   const parts = [head, ...(caveat ? [caveat] : [])];
-  if (w.done.length)     parts.push(`*Done today (${w.done.length})*`, ...bullets(w.done));
-  if (w.done.some(t => t.source === 'notion')) parts.push(`_${NOTION_DONE_NOTE}_`);
-  if (w.open.length)     parts.push(`*Still open (${w.open.length})*`, ...bullets(w.open));
+  if (w.done.length) parts.push(`*Done today (${w.done.length})*`, ...bullets(w.done));
+  if (w.done.some((t) => t.source === 'notion')) parts.push(`_${NOTION_DONE_NOTE}_`);
+  if (w.open.length) parts.push(`*Still open (${w.open.length})*`, ...bullets(w.open));
   if (w.meetings.length) parts.push(`*Meetings (${w.meetings.length})*`, ...bullets(w.meetings));
-  if (w.standup)         parts.push('*Standup draft*', ...w.standup.split('\n').map(l => `> ${l}`));
+  if (w.standup) parts.push('*Standup draft*', ...w.standup.split('\n').map((l) => `> ${l}`));
   return parts.join('\n');
 }
 
 // ─── Gathering ────────────────────────────────────────────────────────────────
 
 const defaultGatherDeps = {
-  timezone:  getUserTimezone,
-  creds:     userId => getUserCreds(userId, { throwOnError: true }),
-  connected: userId => auth.isConnected(userId),
+  timezone: getUserTimezone,
+  creds: (userId) => getUserCreds(userId, { throwOnError: true }),
+  connected: (userId) => auth.isConnected(userId),
   todoistDone: (creds) => todoist.getRecentlyCompleted(creds, 2, { throwOnError: true }),
   todoistOpen: (creds) => todoist.getTasks('today | overdue', creds, { throwOnError: true }),
-  notionDone:  (creds, sinceISO) => (notionReady(creds) ? notion.getCompletedSince(creds, sinceISO, { throwOnError: true }) : []),
-  notionOpen:  (creds) => (notionReady(creds) ? notion.getTasks(creds, { throwOnError: true }) : []),
-  events:      (userId, startISO, endISO) => calendar.getEventsBetween(userId, startISO, endISO, { throwOnError: true }),
+  notionDone: (creds, sinceISO) => (notionReady(creds) ? notion.getCompletedSince(creds, sinceISO, { throwOnError: true }) : []),
+  notionOpen: (creds) => (notionReady(creds) ? notion.getTasks(creds, { throwOnError: true }) : []),
+  events: (userId, startISO, endISO) => calendar.getEventsBetween(userId, startISO, endISO, { throwOnError: true }),
 };
 
 // Reads the user's tasks and calendar and composes today's wrap-up. A source
 // that fails is left out (and logged) rather than failing the whole wrap-up.
 export async function buildWrapup(userId, { now = new Date(), deps = defaultGatherDeps } = {}) {
   const timezone = await deps.timezone(userId);
-  const date     = localDate(now, timezone);
+  const date = localDate(now, timezone);
   const startISO = dayStartISO(now, timezone);
-  const creds    = await deps.creds(userId);
+  const creds = await deps.creds(userId);
   const hasCalendar = deps.connected(userId);
 
   const definitions = {
-    todoistDone: { label: 'Todoist completed tasks', connected: Boolean(creds.TODOIST_API_KEY), coverage: 'Completed in the last 2 days; up to 3 pages of 200 tasks', read: () => deps.todoistDone(creds) },
-    notionDone: { label: 'Notion completed tasks', connected: notionReady(creds), coverage: 'Up to 50 Done tasks edited since local midnight; edit time is not completion time', read: () => deps.notionDone(creds, startISO) },
-    todoistOpen: { label: 'Todoist open tasks', connected: Boolean(creds.TODOIST_API_KEY), coverage: 'Today and overdue tasks returned by the provider', read: () => deps.todoistOpen(creds) },
-    notionOpen: { label: 'Notion open tasks', connected: notionReady(creds), coverage: 'Up to 20 tasks; only In progress tasks count as today', read: () => deps.notionOpen(creds) },
-    events: { label: 'Calendar meetings', connected: hasCalendar, coverage: 'Up to 50 primary-calendar events between local midnight and this report', read: () => deps.events(userId, startISO, now.toISOString()) },
+    todoistDone: {
+      label: 'Todoist completed tasks',
+      connected: Boolean(creds.TODOIST_API_KEY),
+      coverage: 'Completed in the last 2 days; up to 3 pages of 200 tasks',
+      read: () => deps.todoistDone(creds),
+    },
+    notionDone: {
+      label: 'Notion completed tasks',
+      connected: notionReady(creds),
+      coverage: 'Up to 50 Done tasks edited since local midnight; edit time is not completion time',
+      read: () => deps.notionDone(creds, startISO),
+    },
+    todoistOpen: {
+      label: 'Todoist open tasks',
+      connected: Boolean(creds.TODOIST_API_KEY),
+      coverage: 'Today and overdue tasks returned by the provider',
+      read: () => deps.todoistOpen(creds),
+    },
+    notionOpen: {
+      label: 'Notion open tasks',
+      connected: notionReady(creds),
+      coverage: 'Up to 20 tasks; only In progress tasks count as today',
+      read: () => deps.notionOpen(creds),
+    },
+    events: {
+      label: 'Calendar meetings',
+      connected: hasCalendar,
+      coverage: 'Up to 50 primary-calendar events between local midnight and this report',
+      read: () => deps.events(userId, startISO, now.toISOString()),
+    },
   };
   const entries = await Promise.all(Object.entries(definitions).map(async ([key, definition]) => [key, await readReportSource(definition)]));
   const got = Object.fromEntries(entries.map(([key, result]) => [key, result.data]));
@@ -218,18 +248,20 @@ export async function buildWrapup(userId, { now = new Date(), deps = defaultGath
 
   const done = completedSince([...got.todoistDone, ...got.notionDone], startISO);
   return composeWrapup({
-    date, now, sources,
+    date,
+    now,
+    sources,
     done,
-    open:     withoutDoneRecurring([...got.todoistOpen, ...got.notionOpen].filter(isOpenToday), done),
+    open: withoutDoneRecurring([...got.todoistOpen, ...got.notionOpen].filter(isOpenToday), done),
     meetings: meetingsSoFar(got.events, now),
   });
 }
 
 const defaultRunDeps = {
   build: buildWrapup,
-  save:  dbSaveWrapup,
-  creds: userId => userId == null ? {} : getUserCreds(userId, { throwOnError: true }),
-  send:  (text, creds) => slack.sendDM(text, creds),
+  save: dbSaveWrapup,
+  creds: (userId) => (userId == null ? {} : getUserCreds(userId, { throwOnError: true })),
+  send: (text, creds) => slack.sendDM(text, creds),
 };
 
 // Builds a user's wrap-up and saves it as their latest. It goes to Slack only
@@ -237,7 +269,7 @@ const defaultRunDeps = {
 export async function runWrapup(userId, { sendToSlack = false, now = new Date(), deps = defaultRunDeps } = {}) {
   const wrapup = await deps.build(userId, { now });
   // A failed save must not lose a wrap-up that was built (and maybe sent).
-  await deps.save(userId, wrapup).catch(err => logger.error('lib/wrapup:236', `[wrapup] could not save for user ${userId}:`, err));
+  await deps.save(userId, wrapup).catch((err) => logger.error('lib/wrapup:236', `[wrapup] could not save for user ${userId}:`, err));
   // A day with nothing done and nothing open stays in the app: a DM saying so
   // every weekend and holiday is noise.
   if (sendToSlack && (!wrapup.empty || (wrapup.sources && reportCaveat(wrapup)))) await deps.send(formatWrapupSlack(wrapup), await deps.creds(userId));
@@ -253,9 +285,9 @@ export async function getLatestWrapup(userId) {
 const defaultDueDeps = {
   listUsers: dbListUsers,
   listPrefs: dbListBriefPrefs,
-  claim:     dbClaimWrapup,
-  release:   dbReleaseWrapup,
-  run:       runWrapup,
+  claim: dbClaimWrapup,
+  release: dbReleaseWrapup,
+  run: runWrapup,
 };
 
 // Sends the wrap-up to every user who turned it on and whose chosen local time
@@ -267,12 +299,12 @@ const defaultDueDeps = {
 // it ran for.
 export async function runDueWrapups({ now = new Date(), deps = defaultDueDeps } = {}) {
   const [users, prefRows] = await Promise.all([deps.listUsers(), deps.listPrefs()]);
-  const prefsById = new Map(prefRows.map(row => [String(row.userId), row]));
+  const prefsById = new Map(prefRows.map((row) => [String(row.userId), row]));
 
   const due = [];
   for (const user of users) {
     if (user.isActive === false) continue;
-    const row   = prefsById.get(String(user.id));
+    const row = prefsById.get(String(user.id));
     const prefs = effectiveSettings(row);
     if (!prefs.wrapupEnabled) continue;
     const date = dueBriefDate({ now, time: prefs.wrapupTime, timezone: prefs.timezone, lastSentDate: row?.lastWrapupDate });
@@ -281,11 +313,13 @@ export async function runDueWrapups({ now = new Date(), deps = defaultDueDeps } 
     due.push({ userId: user.id, date, sendToSlack: prefs.channel === 'slack' });
   }
 
-  await Promise.allSettled(due.map(({ userId, date, sendToSlack }) =>
-    deps.run(userId, { sendToSlack, now }).catch(async err => {
-      logger.error('lib/wrapup:282', `[cron/wrapup] user ${userId}:`, err);
-      await deps.release?.(userId, date).catch(e => logger.error('lib/wrapup:283', `[cron/wrapup] could not release user ${userId}:`, e));
-    })
-  ));
-  return due.map(d => d.userId);
+  await Promise.allSettled(
+    due.map(({ userId, date, sendToSlack }) =>
+      deps.run(userId, { sendToSlack, now }).catch(async (err) => {
+        logger.error('lib/wrapup:282', `[cron/wrapup] user ${userId}:`, err);
+        await deps.release?.(userId, date).catch((e) => logger.error('lib/wrapup:283', `[cron/wrapup] could not release user ${userId}:`, e));
+      })
+    )
+  );
+  return due.map((d) => d.userId);
 }
