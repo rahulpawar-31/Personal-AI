@@ -35,11 +35,15 @@ export function isConfigured(creds = {}) {
   return Boolean(t && t !== 'your_github_personal_access_token' && getRepos(creds).length > 0);
 }
 
+// A name that matches nothing must stop the call. Falling back to the first
+// repository would delete or close something in a repository nobody named.
 function resolveRepo(hint, creds = {}) {
   const repos = getRepos(creds);
-  if (!hint) return repos[0];
-  const lower = hint.toLowerCase();
-  return repos.find((r) => r.toLowerCase() === lower) ?? repos.find((r) => r.split('/')[1].toLowerCase() === lower) ?? repos[0];
+  if (!hint || !repos.length) return repos[0];
+  const lower = String(hint).toLowerCase();
+  const match = repos.find((r) => r.toLowerCase() === lower) ?? repos.find((r) => r.split('/')[1]?.toLowerCase() === lower);
+  if (!match) throw new Error(`"${hint}" is not one of your configured repositories (${repos.join(', ')}).`);
+  return match;
 }
 
 // Run a per-repo fetcher across every configured repo and flatten the results.
