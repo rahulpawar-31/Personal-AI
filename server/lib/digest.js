@@ -25,7 +25,7 @@ import { ABANDONED_EXECUTION_MS, executionTimeout } from './executionRecovery.js
 import { dueBriefDate, effectiveSettings } from './briefSchedule.js';
 import { runDueWrapups } from './wrapup.js';
 import { runDueAlerts } from './alerts.js';
-import { readReportSource, reportCoverage } from './reportSources.js';
+import { readReportSource, reportCoverage, markNewlyConnected } from './reportSources.js';
 
 const strict = { throwOnError: true };
 const defaultDigestDeps = {
@@ -44,43 +44,59 @@ const defaultDigestDeps = {
   },
 };
 
+// Which digest sources have what they need to be read. Building a digest and
+// serving a saved one must agree on this.
+function sourceConnections(userId, creds, deps) {
+  const google = Boolean(userId && deps.connected(userId));
+  const hasGithub = github.isConfigured(creds);
+  return {
+    gmail: google,
+    calendar: google,
+    conflicts: google,
+    notion: notionReady(creds),
+    todoist: Boolean(creds.TODOIST_API_KEY),
+    github: hasGithub,
+    trello: Boolean(creds.TRELLO_API_KEY && creds.TRELLO_TOKEN && creds.TRELLO_BOARD_ID),
+    content: hasGithub,
+  };
+}
+
 // Each source settles independently: one failed provider cannot erase another's data.
 // Coverage describes bounded queries, never a promise to have scanned the whole account.
 export async function buildDigest(userId, { now = () => new Date(), deps = defaultDigestDeps } = {}) {
   const creds = await deps.creds(userId);
-  const google = Boolean(userId && deps.connected(userId));
-  const hasGithub = github.isConfigured(creds);
+  const connected = sourceConnections(userId, creds, deps);
   const definitions = {
-    gmail: { label: 'Gmail triage', connected: google, coverage: 'Up to 15 unread inbox messages', read: () => deps.emails(userId, creds) },
-    calendar: { label: 'Upcoming calendar', connected: google, coverage: 'Next 5 events in the primary calendar', read: () => deps.events(userId) },
-    conflicts: { label: 'Calendar conflicts', connected: google, coverage: 'Up to 50 events in the next 7 days', read: () => deps.conflicts(userId) },
-    notion: {
-      label: 'Notion tasks',
-      connected: notionReady(creds),
-      coverage: 'Up to 20 tasks in the configured database',
-      read: () => deps.notionTasks(creds),
+    gmail: { label: 'Gmail triage', connected: connected.gmail, coverage: 'Up to 15 unread inbox messages', read: () => deps.emails(userId, creds) },
+    calendar: { label: 'Upcoming calendar', connected: connected.calendar, coverage: 'Next 5 events in the primary calendar', read: () => deps.events(userId) },
+    conflicts: {
+      label: 'Calendar conflicts',
+      connected: connected.conflicts,
+      coverage: 'Up to 50 events in the next 7 days',
+      read: () => deps.conflicts(userId),
     },
+    notion: { label: 'Notion tasks', connected: connected.notion, coverage: 'Up to 20 tasks in the configured database', read: () => deps.notionTasks(creds) },
     todoist: {
       label: 'Todoist tasks',
-      connected: Boolean(creds.TODOIST_API_KEY),
+      connected: connected.todoist,
       coverage: 'Today and overdue tasks returned by the provider',
       read: () => deps.todoistTasks(creds),
     },
     github: {
       label: 'GitHub stale PRs',
-      connected: hasGithub,
+      connected: connected.github,
       coverage: 'Up to 20 open PRs per configured repository; stale for at least 3 days',
       read: () => deps.stalePRs(creds),
     },
     trello: {
       label: 'Trello stale cards',
-      connected: Boolean(creds.TRELLO_API_KEY && creds.TRELLO_TOKEN && creds.TRELLO_BOARD_ID),
+      connected: connected.trello,
       coverage: 'Configured board cards stale for at least 5 days',
       read: () => deps.staleCards(creds),
     },
     content: {
       label: 'Release drafts',
-      connected: hasGithub,
+      connected: connected.content,
       coverage: 'Merged in the last 7 days, from up to 30 recently updated closed PRs per repository',
       read: () => deps.content(creds),
     },
@@ -124,8 +140,18 @@ export async function runDigest(userId = null, { sendToSlack = false } = {}) {
   return digest;
 }
 
-export async function getLatestDigest(userId) {
-  return dbGetDigest(userId);
+const defaultLatestDeps = {
+  digest: dbGetDigest,
+  creds: defaultDigestDeps.creds,
+  connected: defaultDigestDeps.connected,
+};
+
+// The user's saved digest, with any source connected since it ran marked as not
+// checked. If the connections cannot be read this fails rather than guessing.
+export async function getLatestDigest(userId, deps = defaultLatestDeps) {
+  const digest = await deps.digest(userId);
+  if (!Object.values(digest?.sources ?? {}).some((s) => s.status === 'not_connected')) return digest;
+  return markNewlyConnected(digest, sourceConnections(userId, await deps.creds(userId), deps));
 }
 
 const defaultBriefDeps = {

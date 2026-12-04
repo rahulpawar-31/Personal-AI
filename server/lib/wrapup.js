@@ -20,7 +20,7 @@ import { getUserCreds, notionReady } from './creds.js';
 import { getUserTimezone } from './userTimezone.js';
 import { dueBriefDate, effectiveSettings } from './briefSchedule.js';
 import { zonedInstant, localDate } from './zonedTime.js';
-import { readReportSource, reportCoverage, reportCaveat } from './reportSources.js';
+import { readReportSource, reportCoverage, reportCaveat, markNewlyConnected } from './reportSources.js';
 import { dbListUsers, dbListBriefPrefs, dbClaimWrapup, dbReleaseWrapup, dbSaveWrapup, dbGetWrapup } from '../services/db.js';
 
 // How many items of each kind a message lists before saying "and N more".
@@ -201,6 +201,20 @@ const defaultGatherDeps = {
   events: (userId, startISO, endISO) => calendar.getEventsBetween(userId, startISO, endISO, { throwOnError: true }),
 };
 
+// Which wrap-up sources have what they need to be read. Building a wrap-up and
+// serving a saved one must agree on this.
+function wrapupConnections(userId, creds, deps) {
+  const hasTodoist = Boolean(creds.TODOIST_API_KEY);
+  const hasNotion = notionReady(creds);
+  return {
+    todoistDone: hasTodoist,
+    todoistOpen: hasTodoist,
+    notionDone: hasNotion,
+    notionOpen: hasNotion,
+    events: Boolean(deps.connected(userId)),
+  };
+}
+
 // Reads the user's tasks and calendar and composes today's wrap-up. A source
 // that fails is left out (and logged) rather than failing the whole wrap-up.
 export async function buildWrapup(userId, { now = new Date(), deps = defaultGatherDeps } = {}) {
@@ -208,36 +222,36 @@ export async function buildWrapup(userId, { now = new Date(), deps = defaultGath
   const date = localDate(now, timezone);
   const startISO = dayStartISO(now, timezone);
   const creds = await deps.creds(userId);
-  const hasCalendar = deps.connected(userId);
+  const connected = wrapupConnections(userId, creds, deps);
 
   const definitions = {
     todoistDone: {
       label: 'Todoist completed tasks',
-      connected: Boolean(creds.TODOIST_API_KEY),
+      connected: connected.todoistDone,
       coverage: 'Completed in the last 2 days; up to 3 pages of 200 tasks',
       read: () => deps.todoistDone(creds),
     },
     notionDone: {
       label: 'Notion completed tasks',
-      connected: notionReady(creds),
+      connected: connected.notionDone,
       coverage: 'Up to 50 Done tasks edited since local midnight; edit time is not completion time',
       read: () => deps.notionDone(creds, startISO),
     },
     todoistOpen: {
       label: 'Todoist open tasks',
-      connected: Boolean(creds.TODOIST_API_KEY),
+      connected: connected.todoistOpen,
       coverage: 'Today and overdue tasks returned by the provider',
       read: () => deps.todoistOpen(creds),
     },
     notionOpen: {
       label: 'Notion open tasks',
-      connected: notionReady(creds),
+      connected: connected.notionOpen,
       coverage: 'Up to 20 tasks; only In progress tasks count as today',
       read: () => deps.notionOpen(creds),
     },
     events: {
       label: 'Calendar meetings',
-      connected: hasCalendar,
+      connected: connected.events,
       coverage: 'Up to 50 primary-calendar events between local midnight and this report',
       read: () => deps.events(userId, startISO, now.toISOString()),
     },
@@ -276,8 +290,38 @@ export async function runWrapup(userId, { sendToSlack = false, now = new Date(),
   return wrapup;
 }
 
-export async function getLatestWrapup(userId) {
-  return dbGetWrapup(userId);
+const defaultRefreshDeps = { timezone: getUserTimezone, run: runWrapup };
+
+// Rebuilds today's wrap-up for the app (never to Slack). A caller that names the
+// day it is showing gets null when that is not today in the user's timezone, so
+// refreshing an earlier wrap-up cannot replace it with today's.
+export async function refreshWrapup(userId, shownDate, { now = new Date(), deps = defaultRefreshDeps } = {}) {
+  if (shownDate !== undefined && shownDate !== localDate(now, await deps.timezone(userId))) return null;
+  return deps.run(userId, { now });
+}
+
+const defaultLatestDeps = {
+  saved: dbGetWrapup,
+  creds: defaultGatherDeps.creds,
+  connected: defaultGatherDeps.connected,
+};
+
+// Reads what is connected now and returns how to show a saved wrap-up: a copy
+// with any source connected since it was built marked as not checked. Show the
+// result; never save it. If the connections cannot be read this fails.
+export async function wrapupViewer(userId, saved, deps = defaultLatestDeps) {
+  if (!Object.values(saved?.sources ?? {}).some((s) => s.status === 'not_connected')) return (w) => w;
+  const connections = wrapupConnections(userId, await deps.creds(userId), deps);
+  return (wrapup) => {
+    const marked = markNewlyConnected(wrapup, connections);
+    return marked === wrapup ? wrapup : { ...marked, standup: standupDraft(marked) };
+  };
+}
+
+// The user's saved wrap-up, as it should be shown now.
+export async function getLatestWrapup(userId, deps = defaultLatestDeps) {
+  const saved = await deps.saved(userId);
+  return (await wrapupViewer(userId, saved, deps))(saved);
 }
 
 // ─── Scheduling ───────────────────────────────────────────────────────────────

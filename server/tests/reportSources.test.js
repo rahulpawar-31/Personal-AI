@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readReportSource, reportCoverage, reportCaveat } from '../lib/reportSources.js';
 
 process.env.JWT_SECRET = 'report-sources-synthetic-test-secret-32-chars';
-const { buildDigest } = await import('../lib/digest.js');
-const { buildWrapup, formatWrapupSlack, withoutOpenTask } = await import('../lib/wrapup.js');
+const { buildDigest, getLatestDigest } = await import('../lib/digest.js');
+const { buildWrapup, formatWrapupSlack, withoutOpenTask, getLatestWrapup, wrapupViewer, refreshWrapup } = await import('../lib/wrapup.js');
 const github = (await import('../services/github.js')).default;
 const trello = (await import('../services/trello.js')).default;
 
@@ -205,4 +205,124 @@ test('strict Notion completed-task reads report query failures', async () => {
     Client.prototype.request = request;
     console.error = originalError;
   }
+});
+
+const savedWithout = async () =>
+  buildDigest(1, { now: clock, deps: digestDeps({ creds: async () => ({ TODOIST_API_KEY: 'synthetic' }), connected: () => false }) });
+const latestDeps = (saved, overrides = {}) => ({
+  digest: async () => saved,
+  creds: async () => ({ TODOIST_API_KEY: 'synthetic' }),
+  connected: () => false,
+  ...overrides,
+});
+
+test('a tool connected after the digest ran is reported as not checked', async () => {
+  const saved = await savedWithout();
+  const before = structuredClone(saved);
+  const latest = await getLatestDigest(1, latestDeps(saved, { creds: async () => creds, connected: () => true }));
+  for (const key of ['gmail', 'calendar', 'conflicts', 'notion', 'github', 'trello', 'content']) {
+    assert.equal(latest.sources[key].status, 'not_checked', key);
+    assert.equal(latest.sources[key].fetchedAt, null, key);
+  }
+  assert.equal(latest.sources.todoist.status, 'empty');
+  assert.deepEqual(latest.coverage, { status: 'partial', checkedSources: 1, unavailableSources: 0 });
+  assert.match(reportCaveat(latest), /not checked yet.*GitHub stale PRs/);
+  assert.deepEqual(saved, before, 'the saved digest is not rewritten');
+});
+
+test('tools still not connected stay that way, including a half-configured one', async () => {
+  const saved = await savedWithout();
+  // Keys without a Notion database or Trello board give a digest run nothing to read.
+  const latest = await getLatestDigest(
+    1,
+    latestDeps(saved, { creds: async () => ({ TODOIST_API_KEY: 'synthetic', NOTION_API_KEY: 'synthetic', TRELLO_API_KEY: 'synthetic' }) })
+  );
+  assert.equal(latest.sources.notion.status, 'not_connected');
+  assert.equal(latest.sources.trello.status, 'not_connected');
+  assert.equal(latest.coverage.status, 'complete');
+});
+
+test('a first connection after an unconnected digest is unchecked, not clear', async () => {
+  const saved = await buildDigest(1, { now: clock, deps: digestDeps({ creds: async () => ({}), connected: () => false }) });
+  const latest = await getLatestDigest(1, latestDeps(saved));
+  assert.deepEqual(latest.coverage, { status: 'unavailable', checkedSources: 0, unavailableSources: 0 });
+});
+
+test('the latest digest is not served as checked when connections cannot be read', async () => {
+  await assert.rejects(getLatestDigest(1, latestDeps(await savedWithout(), { creds: fail })), /provider failed/);
+});
+
+test('a missing or older digest without source records is returned unchanged', async () => {
+  assert.equal(await getLatestDigest(1, latestDeps(null, { creds: fail })), null);
+  const legacy = { generatedAt: NOW };
+  assert.equal(await getLatestDigest(1, latestDeps(legacy, { creds: fail })), legacy);
+});
+
+const todoistOnly = { TODOIST_API_KEY: 'synthetic' };
+const savedWrapup = () =>
+  buildWrapup(1, {
+    now: clock(),
+    deps: wrapupDeps({
+      creds: async () => todoistOnly,
+      connected: () => false,
+      todoistOpen: async () => [
+        { id: 'a', title: 'First', source: 'todoist' },
+        { id: 'b', title: 'Second', source: 'todoist' },
+      ],
+    }),
+  });
+const latestWrapupDeps = (saved, overrides = {}) => ({ saved: async () => saved, creds: async () => todoistOnly, connected: () => false, ...overrides });
+
+test('a tool connected after the wrap-up was built is reported as not checked', async () => {
+  const saved = await savedWrapup();
+  const before = structuredClone(saved);
+  const latest = await getLatestWrapup(1, latestWrapupDeps(saved, { creds: async () => creds, connected: () => true }));
+  for (const key of ['notionDone', 'notionOpen', 'events']) assert.equal(latest.sources[key].status, 'not_checked', key);
+  assert.equal(latest.sources.todoistOpen.status, 'ok');
+  assert.equal(latest.coverage.status, 'partial');
+  assert.match(latest.standup, /^Incomplete report: Connected since this report and not checked yet: .*Calendar meetings\.\nCarrying over: First; Second$/);
+  assert.deepEqual(saved, before, 'the saved wrap-up is not rewritten');
+});
+
+test('moving a task keeps the marks on screen and out of the saved wrap-up', async () => {
+  const saved = await savedWrapup();
+  const view = await wrapupViewer(1, saved, latestWrapupDeps(saved, { connected: () => true }));
+  const next = withoutOpenTask(saved, 'a');
+  const shown = view(next);
+  assert.equal(next.sources.events.status, 'not_connected');
+  assert.doesNotMatch(next.standup, /Connected since/);
+  assert.equal(shown.sources.events.status, 'not_checked');
+  assert.deepEqual(
+    shown.open.map((t) => t.id),
+    ['b']
+  );
+  assert.match(shown.standup, /not checked yet: Calendar meetings/);
+});
+
+test('a wrap-up with nothing newly connected is served as saved', async () => {
+  const saved = await savedWrapup();
+  assert.equal(await getLatestWrapup(1, latestWrapupDeps(saved)), saved);
+  assert.equal(await getLatestWrapup(1, latestWrapupDeps(null, { creds: fail })), null);
+  const legacy = { generatedAt: NOW };
+  assert.equal(await getLatestWrapup(1, latestWrapupDeps(legacy, { creds: fail })), legacy);
+  await assert.rejects(getLatestWrapup(1, latestWrapupDeps(saved, { creds: fail })), /provider failed/);
+});
+
+test("refreshing rebuilds the day on screen without sending it, and never replaces another day's wrap-up", async () => {
+  const calls = [];
+  const deps = {
+    timezone: async () => 'Asia/Kolkata',
+    run: async (...args) => {
+      calls.push(args);
+      return { date: '2026-12-04' };
+    },
+  };
+  const now = new Date('2026-12-03T20:00:00Z'); // already 4 December in the user's zone
+  assert.deepEqual(await refreshWrapup(1, '2026-12-04', { now, deps }), { date: '2026-12-04' });
+  assert.deepEqual(calls, [[1, { now }]]); // no sendToSlack
+  assert.equal(await refreshWrapup(1, '2026-12-03', { now, deps }), null);
+  assert.equal(await refreshWrapup(1, 42, { now, deps }), null);
+  assert.equal(calls.length, 1);
+  await refreshWrapup(1, undefined, { now, deps }); // callers that name no day still rebuild today's
+  assert.equal(calls.length, 2);
 });

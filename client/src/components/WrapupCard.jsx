@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api.js';
 import { toast } from '../toast.jsx';
 import { reportSourceState } from '../reportSources.js';
+import { isLocalToday } from '../dateInput.js';
 import ReportSources from './ReportSources.jsx';
 
 const card = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16 };
@@ -27,23 +28,28 @@ function dateLabel(date) {
 
 // The latest end-of-day wrap-up, when there is a recent one. Users turn the
 // wrap-up on in Settings; until the first one is built there is nothing to show.
-export default function WrapupCard({ refreshKey }) {
+export default function WrapupCard({ refreshKey, health }) {
   const [wrapup, setWrapup] = useState(null);
   const [moving, setMoving] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  // Counts newer answers, so a slow load cannot bring back a task that was just moved.
+  const latest = useRef(0);
 
+  // Also reload when connection status is refreshed: the card stays mounted, and
+  // the server marks newly connected tools as not checked.
   useEffect(() => {
-    let alive = true;
+    const mine = ++latest.current;
     apiFetch('/api/wrapup/latest')
       .then((r) => (r.ok ? r.json() : null))
       .then((w) => {
-        if (alive) setWrapup(w);
+        if (mine === latest.current) setWrapup(w);
         return undefined;
       })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [refreshKey]);
+      // Hide the card rather than keep showing coverage that could not be confirmed.
+      .catch(() => {
+        if (mine === latest.current) setWrapup(null);
+      });
+  }, [refreshKey, health]);
 
   if (!wrapup || Date.now() - Date.parse(wrapup.generatedAt) > SHOW_FOR_MS) return null;
 
@@ -58,12 +64,32 @@ export default function WrapupCard({ refreshKey }) {
         toast(d.error || 'Could not move that task', 'error');
         return;
       }
+      latest.current += 1;
       setWrapup(d);
       toast('Moved to tomorrow');
     } catch (e) {
       toast(e.message, 'error');
     } finally {
       setMoving(null);
+    }
+  }
+
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      const r = await apiFetch('/api/wrapup/run', { method: 'POST', body: JSON.stringify({ date: wrapup.date }) });
+      const d = await r.json();
+      if (!r.ok) {
+        toast(d.error || 'Could not refresh your wrap-up', 'error');
+        return;
+      }
+      latest.current += 1;
+      setWrapup(d);
+      toast('Wrap-up refreshed');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setRefreshing(false);
     }
   }
 
@@ -81,7 +107,15 @@ export default function WrapupCard({ refreshKey }) {
     <section aria-label="End-of-day wrap-up" style={{ ...card, padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
         <h2 style={{ fontSize: 19, fontWeight: 600, letterSpacing: '-0.01em' }}>End of day</h2>
-        <span style={label}>{dateLabel(wrapup.date)}</span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+          <span style={label}>{dateLabel(wrapup.date)}</span>
+          {/* Refreshing rebuilds today's wrap-up, so an earlier day's card has no button. */}
+          {isLocalToday(wrapup.date) && (
+            <button type="button" onClick={refresh} disabled={refreshing || moving !== null} style={smallButton}>
+              {refreshing ? 'Refreshing…' : 'Refresh'}
+            </button>
+          )}
+        </div>
       </div>
 
       <ReportSources report={wrapup} />
@@ -119,7 +153,7 @@ export default function WrapupCard({ refreshKey }) {
             <div key={`${t.source}-${t.id}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px' }}>
               <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 14.5 }}>{t.title}</span>
               {t.canMove && (
-                <button type="button" disabled={moving === t.id} onClick={() => moveToTomorrow(t)} style={smallButton}>
+                <button type="button" disabled={moving === t.id || refreshing} onClick={() => moveToTomorrow(t)} style={smallButton}>
                   {moving === t.id ? 'Moving…' : 'Move to tomorrow'}
                 </button>
               )}

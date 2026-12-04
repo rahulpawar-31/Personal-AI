@@ -3,8 +3,8 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { digestLimiter } from '../middleware/rateLimiter.js';
 import { runDigest, getLatestDigest } from '../lib/digest.js';
-import { runWrapup, getLatestWrapup, withoutOpenTask, nextDate } from '../lib/wrapup.js';
-import { dbGetBriefPrefs, dbSaveBriefPrefs, dbSaveWrapup, dbRecoverBriefAttempt, dbTransitionBriefAttempt } from '../services/db.js';
+import { refreshWrapup, getLatestWrapup, wrapupViewer, withoutOpenTask, nextDate } from '../lib/wrapup.js';
+import { dbGetBriefPrefs, dbSaveBriefPrefs, dbGetWrapup, dbSaveWrapup, dbRecoverBriefAttempt, dbTransitionBriefAttempt } from '../services/db.js';
 import { ABANDONED_EXECUTION_MS } from '../lib/executionRecovery.js';
 import { getUserCreds } from '../lib/creds.js';
 import todoist from '../services/todoist.js';
@@ -46,29 +46,33 @@ router.get('/api/wrapup/latest', requireAuth, async (req, res) => {
   }
 });
 
-// Builds a wrap-up now and shows it in the app. It does not post to Slack.
+// One change to the saved wrap-up at a time per user. A move reads it and writes
+// it back, so an overlapping move or refresh would let the later write bring back
+// a task the earlier one had dropped, or undo the refresh.
+const wrapupQueues = new Map();
+function inQueue(key, job) {
+  const run = (wrapupQueues.get(key) ?? Promise.resolve()).then(job, job);
+  const tail = run.catch(() => {});
+  wrapupQueues.set(key, tail);
+  tail.then(() => {
+    if (wrapupQueues.get(key) === tail) wrapupQueues.delete(key);
+  });
+  return run;
+}
+
+// Builds a wrap-up now and shows it in the app. It does not post to Slack. The
+// card sends the date it is showing, so an earlier day is not replaced.
 router.post('/api/wrapup/run', requireAuth, digestLimiter, async (req, res) => {
+  const uid = req.user.userId;
   try {
-    res.json(await runWrapup(req.user.userId));
+    const wrapup = await inQueue(String(uid), () => refreshWrapup(uid, req.body?.date));
+    if (!wrapup) return res.status(409).json({ error: 'This wrap-up is for a different day, so it was not replaced.' });
+    res.json(wrapup);
   } catch (err) {
     logger.error('routes/digest:52', '[wrapup/run]', err);
     res.status(500).json({ error: 'Could not build your wrap-up' });
   }
 });
-
-// One move at a time per user. Each move reads the saved wrap-up and writes it
-// back, so two overlapping moves would let the later write bring back a task the
-// earlier one had dropped.
-const moveQueues = new Map();
-function inQueue(key, job) {
-  const run = (moveQueues.get(key) ?? Promise.resolve()).then(job, job);
-  const tail = run.catch(() => {});
-  moveQueues.set(key, tail);
-  tail.then(() => {
-    if (moveQueues.get(key) === tail) moveQueues.delete(key);
-  });
-  return run;
-}
 
 // Moves one still-open Todoist task to the day after the wrap-up's date (not
 // after the day the button is pressed), then drops it from the saved wrap-up so
@@ -79,14 +83,17 @@ router.post('/api/wrapup/move-to-tomorrow', requireAuth, async (req, res) => {
   if (!taskId) return res.status(400).json({ error: 'taskId is required' });
   try {
     const result = await inQueue(String(uid), async () => {
-      const saved = await getLatestWrapup(uid);
+      // The stored copy, not the view: marks for newly connected sources are never saved.
+      const saved = await dbGetWrapup(uid);
       const item = saved?.open?.find((t) => String(t.id) === taskId);
       if (!item?.canMove) return { status: 400, body: { error: 'That task cannot be moved to tomorrow' } };
+      // Read before moving, so a failure here cannot report a completed move as failed.
+      const view = await wrapupViewer(uid, saved);
       const moved = await todoist.updateTask(taskId, { dueDate: nextDate(saved.date) }, await getUserCreds(uid));
       if (!moved) return { status: 400, body: { error: 'Todoist is not connected' } };
       const next = withoutOpenTask(saved, taskId);
       await dbSaveWrapup(uid, next);
-      return { status: 200, body: next };
+      return { status: 200, body: view(next) };
     });
     res.status(result.status).json(result.body);
   } catch (err) {

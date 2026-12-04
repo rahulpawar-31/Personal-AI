@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../api.js';
 import { toast } from '../toast.jsx';
 import { LoadingState } from './ui/States.jsx';
@@ -62,7 +62,10 @@ function sameDay(a, b) {
 
 const isDone = (t) => t.status === 'Done';
 
-export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, onOpenPalette, onAsk, userName = '', health = {}, connected = false }) {
+// A stable default: the digest reloads when `health` changes, so it must not be a new object each render.
+const NO_HEALTH = {};
+
+export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, onOpenPalette, onAsk, userName = '', health = NO_HEALTH, connected = false }) {
   const [digest, setDigest] = useState(null);
   // 'loading' until /api/digest/latest answers, then 'none' | 'ready' | 'error' (see dashboardState.js)
   const [digestStatus, setDigestStatus] = useState('loading');
@@ -90,28 +93,38 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
   // not count towards "your tools are connected".
   const workConnected = [connected, health.notion, health.todoist, health.github, health.slack, health.trello].filter(Boolean).length;
 
+  // Counts digest requests, so a slow load cannot replace a newer load or scan.
+  const digestRequest = useRef(0);
+  // generatedAt of the digest on screen: reloading the same one must not clear a failed scan.
+  const shownAt = useRef(null);
+
   function loadLatestDigest() {
+    const mine = ++digestRequest.current;
     return (
       apiFetch('/api/digest/latest')
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`digest ${r.status}`))))
         .then((d) => {
+          if (mine !== digestRequest.current) return undefined;
           if (d) {
+            if (d.generatedAt !== shownAt.current) setRunFailed(false);
+            shownAt.current = d.generatedAt;
             setDigest(d);
             setDigestStatus('ready');
-            setRunFailed(false);
           } else setDigestStatus((prev) => (prev === 'ready' ? prev : 'none')); // never overwrite a digest we already have
           return undefined;
         })
         // Keep the cached digest, but do not describe it as a fresh successful check.
         .catch(() => {
-          setDigestStatus('error');
+          if (mine === digestRequest.current) setDigestStatus('error');
         })
     );
   }
 
+  // Also reload when connection status is refreshed (it is on leaving Settings):
+  // this panel stays mounted, and the server marks newly connected tools as not checked.
   useEffect(() => {
     loadLatestDigest();
-  }, [refreshKey]);
+  }, [refreshKey, health]);
 
   useEffect(() => {
     let alive = true;
@@ -235,6 +248,8 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
       const r = await apiFetch('/api/digest/run', { method: 'POST' });
       const d = await r.json();
       if (r.ok) {
+        digestRequest.current += 1;
+        shownAt.current = d.generatedAt;
         setDigest(d);
         setDigestStatus('ready');
         setPanelRefresh((n) => n + 1);
@@ -644,7 +659,7 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
             )}
           </section>
 
-          <WrapupCard refreshKey={refreshKey} />
+          <WrapupCard refreshKey={refreshKey} health={health} />
 
           {/* Three small cards */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 24 }}>

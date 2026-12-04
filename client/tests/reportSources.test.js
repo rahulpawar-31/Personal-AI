@@ -43,3 +43,15 @@ test('partial dashboard fetches keep existing items visible without claiming a c
   assert.equal(needsYouState({ digestStatus: 'ready', coverageStatus: 'partial', queueLength: 2 }).kind, 'items');
   assert.match(needsYouState({ digestStatus: 'ready', coverageStatus: 'complete' }).summary, /sources checked/);
 });
+
+test('a source connected after the report is not checked, and the report is not clear', () => {
+  const added = { label: 'GitHub stale PRs', status: 'not_checked', fetchedAt: null };
+  assert.equal(sourceStatusLabel(added, NOW), 'Not checked');
+  const state = reportSourceState({ sources: { todoist: good, github: added } }, NOW);
+  assert.equal(state.kind, 'partial');
+  assert.equal(state.complete, false);
+  assert.equal(state.message, 'Incomplete report: Connected since this report and not checked yet: GitHub stale PRs.');
+  const both = reportSourceState({ sources: { gmail: { label: 'Gmail', status: 'error' }, github: added } }, NOW);
+  assert.equal(both.kind, 'unavailable');
+  assert.match(both.message, /Gmail could not be checked.*not checked yet: GitHub stale PRs/);
+});
