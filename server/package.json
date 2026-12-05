@@ -14,7 +14,7 @@
     "@langchain/core": "^1.1.48",
     "@langchain/google-genai": "^2.1.31",
     "@langchain/groq": "^1.2.1",
-    "@notionhq/client": "^2.2.15",
+    "@notionhq/client": "^5.32.0",
     "@slack/web-api": "^7.3.4",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
