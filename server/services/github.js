@@ -510,7 +510,7 @@ export async function getBranches(repoHint, creds = {}, options = {}) {
   const results = await Promise.all(
     branches.slice(0, 30).map(async (b) => {
       try {
-        const commits = await ghFetch(`/repos/${repo}/commits?sha=${encodeURIComponent(b.name)}&per_page=1`, creds);
+        const commits = await ghFetch(`/repos/${repo}/commits?sha=${encodeURIComponent(b.name)}&per_page=1`, creds, options);
         const latest = commits?.[0];
         const date = latest?.commit?.committer?.date ?? latest?.commit?.author?.date ?? null;
         const daysOld = date ? Math.floor((now - new Date(date)) / 86400000) : null;
@@ -523,7 +523,9 @@ export async function getBranches(repoHint, creds = {}, options = {}) {
           stale: daysOld !== null && daysOld >= 14,
           isDefault: b.name === 'main' || b.name === 'master',
         };
-      } catch {
+      } catch (err) {
+        // "Not stale" would be a claim about a branch that was never checked.
+        if (options.throwOnError) throw err;
         return { name: b.name, sha: b.commit.sha.slice(0, 7), protected: b.protected, lastCommit: null, daysOld: null, stale: false, isDefault: false };
       }
     })

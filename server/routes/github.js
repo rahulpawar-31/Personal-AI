@@ -20,10 +20,11 @@ export function createGitHubRouter({ requireAuth = defaultRequireAuth, getUserCr
     }
   };
 
-  router.get('/api/github/repos', requireAuth, async (req, res) => {
-    const creds = await getUserCreds(req.user.userId);
-    res.json(github.getRepos(creds));
-  });
+  router.get(
+    '/api/github/repos',
+    requireAuth,
+    read('repositories', (_repo, creds) => github.getRepos(creds))
+  );
 
   router.get(
     '/api/prs',

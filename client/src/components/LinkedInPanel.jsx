@@ -109,9 +109,9 @@ export default function LinkedInPanel({ health = {} }) {
 
   async function generate() {
     if (!source.trim()) return;
+    // The current draft stays until a new one has actually arrived.
     setLoading('gen');
     setStatus('');
-    setDraft(null);
     try {
       const r = await apiFetch('/api/content/linkedin', {
         method: 'POST',
@@ -120,10 +120,11 @@ export default function LinkedInPanel({ health = {} }) {
       });
       const data = await r.json();
       if (data.error) throw new Error(data.error);
-      setDraft(data);
       const idx = data.recommendedVariant ?? 0;
+      const body = data.variants[idx].body; // throws on a malformed reply, before anything is replaced
+      setDraft(data);
       setSelected(idx);
-      setEditedBody(data.variants[idx].body);
+      setEditedBody(body);
       setHashtags(data.hashtags ?? []);
       setActiveHashtags(new Set(data.hashtags?.slice(0, 3) ?? []));
     } catch (e) {
@@ -221,7 +222,7 @@ export default function LinkedInPanel({ health = {} }) {
               <button
                 className="primary"
                 onClick={generate}
-                disabled={loading === 'gen' || !source.trim()}
+                disabled={Boolean(loading) || !source.trim()}
                 style={{ minHeight: 44, padding: '0 20px', fontSize: 14.5 }}
               >
                 {loading === 'gen' ? 'Drafting…' : 'Draft 3 versions'}

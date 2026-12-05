@@ -41,11 +41,22 @@ test('saved keys that cannot be loaded are an error, not an empty repository', a
     if (throwOnError) throw new Error('database down');
     return {};
   });
-  for (const path of paths) assert.equal((await fetch(base + path)).status, 503, path);
+  for (const path of [...paths, '/api/github/repos']) assert.equal((await fetch(base + path)).status, 503, path);
 });
 
 test('a repository with nothing in it still answers with empty lists', async (t) => {
   fakeGitHub(t, async () => new Response('[]'));
   const base = await serve(t);
   for (const path of paths.slice(0, 4)) assert.deepEqual(await (await fetch(base + path)).json(), [], path);
+});
+
+test('a branch whose last commit cannot be read fails the check instead of looking active', async (t) => {
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (!String(url).startsWith('https://api.github.com')) return real(url, options);
+    if (String(url).includes('/commits?')) return new Response('{}', { status: 403 });
+    return new Response(JSON.stringify([{ name: 'old-work', protected: false, commit: { sha: 'abcdef1234567' } }]));
+  });
+  const base = await serve(t);
+  assert.equal((await fetch(`${base}/api/github/branches`)).status, 503);
 });

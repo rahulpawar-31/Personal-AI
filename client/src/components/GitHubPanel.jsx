@@ -5,6 +5,7 @@ import { apiFetch } from '../api.js';
 import NotConnected from './NotConnected.jsx';
 import { LoadingState, ErrorState } from './ui/States.jsx';
 import { readList } from '../lib/readList.js';
+import { latestOnly } from '../lib/latestOnly.js';
 
 export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, userId }) {
   const [repos, setRepos] = useState([]);
@@ -31,6 +32,8 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
   const [reposError, setReposError] = useState(false);
   const [branchError, setBranchError] = useState(false);
   const shownRepo = useRef('');
+  const [listRequests] = useState(latestOnly);
+  const [branchRequests] = useState(latestOnly);
 
   const connected = Boolean(health.github);
   const cache = useCache('devos_github', 10 * 60 * 1000);
@@ -58,6 +61,10 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
   function showRepo(repo) {
     if (shownRepo.current === repo) return;
     shownRepo.current = repo;
+    listRequests.cancel();
+    branchRequests.cancel();
+    setLoading(false);
+    setBranchLoad(false);
     setPrs([]);
     setMerged([]);
     setIssues([]);
@@ -102,6 +109,7 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
   }, [tab, activeRepo]);
 
   async function load(repo) {
+    const isCurrent = listRequests.next();
     setLoading(true);
     const q = repo ? `?repo=${encodeURIComponent(repo)}` : '';
     try {
@@ -110,7 +118,7 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
         readList(apiFetch(`/api/github/merged${q}`)),
         readList(apiFetch(`/api/github/issues${q}`)),
       ]);
-      if (shownRepo.current !== repo) return; // the user moved to another repository
+      if (!isCurrent()) return; // a newer load or another repository took over
       // A list that failed keeps its earlier results, and nothing partial is cached.
       if (pData) setPrs(pData);
       if (mData) setMerged(mData);
@@ -128,7 +136,7 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
       else cache.set({ prs: pData, merged: mData, issues: iData }, repoKey(repo));
       setChangelog('');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }
 
@@ -146,17 +154,17 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
   }
 
   async function loadBranches() {
+    const isCurrent = branchRequests.next();
     setBranchLoad(true);
     setBranchError(false);
-    const repo = activeRepo;
     try {
-      const q = repo ? `?repo=${encodeURIComponent(repo)}` : '';
+      const q = activeRepo ? `?repo=${encodeURIComponent(activeRepo)}` : '';
       const data = await readList(apiFetch(`/api/github/branches${q}`));
-      if (shownRepo.current !== repo) return;
+      if (!isCurrent()) return;
       if (data) setBranches(data);
       else setBranchError(true);
     } finally {
-      setBranchLoad(false);
+      if (isCurrent()) setBranchLoad(false);
     }
   }
 
