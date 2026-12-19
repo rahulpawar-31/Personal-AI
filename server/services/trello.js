@@ -12,7 +12,7 @@ function auth(creds = {}) {
   return `key=${getKey(creds)}&token=${getToken(creds)}`;
 }
 
-async function trelloFetch(path, method = 'GET', body = null, creds = {}) {
+async function trelloFetch(path, method = 'GET', body = null, creds = {}, { throwOnError = false } = {}) {
   if (!getKey(creds) || !getToken(creds)) return null;
   try {
     const res = await fetch(`${BASE}${path}${path.includes('?') ? '&' : '?'}${auth(creds)}`, {
@@ -24,6 +24,7 @@ async function trelloFetch(path, method = 'GET', body = null, creds = {}) {
     return res.json();
   } catch (err) {
     logger.error('services/trello:25', '[trello]', err);
+    if (throwOnError) throw err;
     return null;
   }
 }
@@ -39,10 +40,10 @@ export async function getLists(creds = {}) {
 
 // ─── Cards ────────────────────────────────────────────────────────────────────
 
-export async function getCards(creds = {}) {
+export async function getCards(creds = {}, options = {}) {
   const board = getBoard(creds);
   if (!board) return [];
-  const data = await trelloFetch(`/boards/${board}/cards?fields=id,name,idList,dateLastActivity,due,desc,url,idMembers`, 'GET', null, creds);
+  const data = await trelloFetch(`/boards/${board}/cards?fields=id,name,idList,dateLastActivity,due,desc,url,idMembers`, 'GET', null, creds, options);
   if (!data) return [];
 
   return data.map(card => ({
@@ -74,8 +75,8 @@ export async function updateCard(cardId, fields = {}, creds = {}) {
 
 // ─── Staleness scan ───────────────────────────────────────────────────────────
 
-export async function scanStaleCards(thresholdDays = 5, creds = {}) {
-  const cards = await getCards(creds);
+export async function scanStaleCards(thresholdDays = 5, creds = {}, options = {}) {
+  const cards = await getCards(creds, options);
   return cards.filter(c => c.daysStale >= thresholdDays);
 }
 

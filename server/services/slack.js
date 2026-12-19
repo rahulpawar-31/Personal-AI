@@ -1,6 +1,7 @@
 import { logger } from '../lib/secureLogger.js';
 // server/services/slack.js
 import { WebClient } from '@slack/web-api';
+import { reportCaveat } from '../lib/reportSources.js';
 
 function getClient(creds = {}) {
   return new WebClient(creds.SLACK_BOT_TOKEN);
@@ -52,6 +53,11 @@ export async function sendDigest(digest, creds = {}) {
     { type: 'divider' },
   ];
 
+  const caveat = reportCaveat(digest);
+  if (caveat) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `:warning: ${caveat}` } });
+  const checked = Object.values(digest.sources ?? {}).filter(source => source.fetchedAt);
+  if (checked.length) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: checked.map(source => `${source.label}: ${source.status === 'empty' ? 'no matching items' : 'checked'} at ${source.fetchedAt}. ${source.coverage}`).join('\n') }] });
+
   if (comms?.pending?.length) {
     blocks.push({
       type: 'section',
@@ -102,7 +108,7 @@ export async function sendDigest(digest, creds = {}) {
   });
 
   try {
-    const res = await getClient(creds).chat.postMessage({ channel: userId, blocks, text: 'Dayhand Morning Digest' });
+    const res = await getClient(creds).chat.postMessage({ channel: userId, blocks, text: `Dayhand Morning Digest${caveat ? ` — ${caveat}` : ''}` });
     return res.ts;
   } catch (err) {
     const code = err.data?.error ?? err.code ?? '';

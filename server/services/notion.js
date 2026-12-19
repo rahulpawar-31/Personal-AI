@@ -12,8 +12,7 @@ function notesDb(creds = {}) { return creds.NOTION_NOTES_DB_ID ?? creds.NOTION_T
 
 // ─── Tasks ────────────────────────────────────────────────────────────────────
 
-// `throwOnError` is for callers that want to show the failure (the Tasks board);
-// the others (digest, chat) keep the old behaviour of an empty list.
+// Reports and the Tasks board opt into errors; other callers retain empty-list fallback.
 export async function getTasks(creds = {}, { throwOnError = false } = {}) {
   const notion = getClient(creds);
   const TASKS_DB = tasksDb(creds);
@@ -58,8 +57,8 @@ export async function getTasks(creds = {}, { throwOnError = false } = {}) {
 // Tasks marked Done and edited since `sinceISO`. Notion does not record when a
 // task was completed, so "edited since" stands in for it: a finished task that
 // was also edited for another reason today still counts. A Status column that is
-// not a select (or any other query problem) gives an empty list, not an error.
-export async function getCompletedSince(creds = {}, sinceISO) {
+// not a select (or another query problem) is surfaced when throwOnError is enabled.
+export async function getCompletedSince(creds = {}, sinceISO, { throwOnError = false } = {}) {
   try {
     const res = await getClient(creds).databases.query({
       database_id: tasksDb(creds),
@@ -82,6 +81,7 @@ export async function getCompletedSince(creds = {}, sinceISO) {
     }));
   } catch (err) {
     logger.error('services/notion:83', '[notion] getCompletedSince:', err);
+    if (throwOnError) throw err;
     return [];
   }
 }

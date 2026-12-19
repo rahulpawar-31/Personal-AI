@@ -18,6 +18,7 @@ import { resolveKey } from './llm.js';
 import { agentActionMode, executeAgentAction, untrustedExternalData } from '../lib/agentAction.js';
 import { modelId } from '../lib/models.js';
 import { runWithFallback, timeoutsFromEnv } from '../lib/aiFallback.js';
+import { createIntentExecution } from '../lib/intentExecution.js';
 
 // The client libraries retry a failed call up to 6 times with growing pauses, which
 // on a rate-limited key is what kept requests hanging for minutes (#409). One
@@ -115,11 +116,11 @@ export const wrapperFor = agentActionMode;
 
 // Exercise this actual tool boundary in synthetic adversarial tests, without
 // making provider calls. The authenticated closure supplies identity and creds.
-export function buildTools({ executeAction, message, creds, userId, createPendingAction }) {
+export function buildTools({ executeAction, message, creds, userId, createPendingAction, execution = createIntentExecution(), signal }) {
   return TOOL_SPECS.map(spec => tool(async input => {
-    const result = await executeAgentAction(spec.intent, input, message, creds, userId, {
+    const result = await execution.run(spec.intent, input, () => executeAgentAction(spec.intent, input, message, creds, userId, {
       execute: executeAction, ...(createPendingAction ? { queue: createPendingAction } : {}),
-    });
+    }), signal);
     return spec.untrusted && !result?.pending
       ? untrustedExternalData(spec.intent, result)
       : JSON.stringify(result ?? { ok: true });
@@ -213,33 +214,43 @@ async function buildContext(history, userId, model, signal) {
 
 /**
  * Run one turn through the LangChain agent.
- * @returns {{ reply: string, toolsUsed: string[] }}
+ * @returns {{ reply: string, toolsUsed: string[], outcomes: {intent: string, status: string}[] }}
  */
 export async function runAgent({ message, history = [], creds = {}, userId, executeAction, connectedTools = '', memContext = '' }, { candidates: suppliedCandidates, makeAgent = createAgent, createPendingAction } = {}) {
   const apiKeys    = { GEMINI_API_KEY: creds.GEMINI_API_KEY, GROQ_API_KEY: creds.GROQ_API_KEY };
   const candidates = suppliedCandidates ?? modelCandidates(apiKeys, userId);
-  const tools      = buildTools({ executeAction, message, creds, userId, createPendingAction });
+  const execution = createIntentExecution();
   const systemPrompt = SYSTEM_PROMPT(connectedTools);
 
   // Apply provider preference and recent health; if both fail the error names each cause.
-  return runWithFallback(candidates, async (model, _candidate, { signal } = {}) => {
-    const agent       = makeAgent({ model, tools, systemPrompt });
-    const contextMsgs = await buildContext(history, userId, model, signal);
-    const messages    = [...(memContext ? [new HumanMessage(untrustedExternalData('persisted_memory', memContext))] : []), ...contextMsgs, new HumanMessage(message)];
+  try {
+    return await runWithFallback(candidates, async (model, _candidate, { signal } = {}) => {
+      // Retrying a whole agent can generate different arguments or another write.
+      // Once any effect/queue call began, return its receipts instead of re-planning.
+      if (execution.hasEffects) return execution.interruptedReply();
+      const tools = buildTools({ executeAction, message, creds, userId, createPendingAction, execution, signal });
+      const agent       = makeAgent({ model, tools, systemPrompt });
+      const contextMsgs = await buildContext(history, userId, model, signal);
+      const messages    = [...(memContext ? [new HumanMessage(untrustedExternalData('persisted_memory', memContext))] : []), ...contextMsgs, new HumanMessage(message)];
 
-    const result    = await agent.invoke(
-      { messages },
-      { callbacks: tracingCallbacks, runName: 'devos-agent', tags: ['devos', 'agent'], signal }
-    );
-    const msgs = result.messages ?? [];
-    const last = msgs[msgs.length - 1];
-    let reply = '';
-    if (last) {
-      reply = typeof last.content === 'string' ? last.content : JSON.stringify(last.content);
-    }
-    const toolsUsed = msgs.flatMap(m => (m.tool_calls ?? []).map(tc => tc.name));
-    return { reply, toolsUsed };
-  }, timeoutsFromEnv());
+      const result    = await agent.invoke(
+        { messages },
+        { callbacks: tracingCallbacks, runName: 'devos-agent', tags: ['devos', 'agent'], signal }
+      );
+      const msgs = result.messages ?? [];
+      const last = msgs[msgs.length - 1];
+      let reply = '';
+      if (last) {
+        reply = typeof last.content === 'string' ? last.content : JSON.stringify(last.content);
+      }
+      const outcomes = execution.outcomes();
+      const toolsUsed = outcomes.map(op => op.intent);
+      return { reply, toolsUsed, outcomes };
+    }, { ...timeoutsFromEnv(), shouldRetry: () => !execution.hasEffects });
+  } catch (error) {
+    if (execution.hasEffects) return execution.interruptedReply();
+    throw error;
+  }
 }
 
 /** Clear the rolling summary for a user (called when they hit "Clear" in the chat). */

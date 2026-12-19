@@ -173,12 +173,14 @@ test('the Slack message has a section for what is there and a standup quote', ()
   assert.match(text, /\*Standup draft\*\n> Done: Ship settings/);
 });
 
-test('an empty day gets one short line, not empty sections', () => {
-  const text = formatWrapupSlack(composeWrapup({ date: '2026-10-28' }));
-  assert.match(text, /Nothing completed and nothing left open today\.$/);
+test('an empty checked day gets a bounded result and legacy reports disclose unknown coverage', () => {
+  const sources = { tasks: { label: 'Tasks', status: 'empty', fetchedAt: '2026-10-28T17:00:00Z' } };
+  const text = formatWrapupSlack(composeWrapup({ date: '2026-10-28', sources }));
+  assert.match(text, /No completed or open tasks in the sources checked\.$/);
   assert.doesNotMatch(text, /Done today|Still open|Standup/);
-  assert.match(formatWrapupSlack(composeWrapup({ date: '2026-10-28', meetings: [{ title: 'a' }, { title: 'b' }] })), /You had 2 meetings\.$/);
-  assert.match(formatWrapupSlack(composeWrapup({ date: '2026-10-28', meetings: [{ title: 'a' }] })), /You had 1 meeting\.$/);
+  assert.match(formatWrapupSlack(composeWrapup({ date: '2026-10-28' })), /coverage was not recorded/);
+  assert.match(formatWrapupSlack(composeWrapup({ date: '2026-10-28', sources, meetings: [{ title: 'a' }, { title: 'b' }] })), /You had 2 meetings\.$/);
+  assert.match(formatWrapupSlack(composeWrapup({ date: '2026-10-28', sources, meetings: [{ title: 'a' }] })), /You had 1 meeting\.$/);
 });
 
 test('a long list is cut with a count of the rest', () => {
@@ -194,7 +196,7 @@ test('a long list is cut with a count of the rest', () => {
 function gatherDeps(overrides = {}) {
   return {
     timezone: async () => 'UTC',
-    creds: async () => ({}),
+    creds: async () => ({ TODOIST_API_KEY: 'synthetic', NOTION_API_KEY: 'synthetic', NOTION_TASKS_DB_ID: 'tasks' }),
     connected: () => true,
     todoistDone: async () => [],
     todoistOpen: async () => [],
