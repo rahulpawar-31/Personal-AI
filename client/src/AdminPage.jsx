@@ -8,7 +8,6 @@ import { LoadingState, ErrorState } from './components/ui/States.jsx';
 import UserKeysModal from './components/admin/UserKeysModal.jsx';
 import EncryptionCard from './components/admin/EncryptionCard.jsx';
 import NetworkCard from './components/admin/NetworkCard.jsx';
-import BetaAccessPanel from './components/admin/BetaAccessPanel.jsx';
 
 export default function AdminPage({ user }) {
   const [users, setUsers] = useState([]);
@@ -230,7 +229,6 @@ export default function AdminPage({ user }) {
         </section>
       )}
 
-      <BetaAccessPanel />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start' }}>
         <section aria-label="Users" style={{ ...card, flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '18px 22px' }}>

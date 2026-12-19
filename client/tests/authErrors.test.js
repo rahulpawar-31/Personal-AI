@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { authErrorMessage } from '../src/authErrors.js';
 
-const msg = qs => authErrorMessage(new URLSearchParams(qs));
+const msg = (qs) => authErrorMessage(new URLSearchParams(qs));
 
 test('known sign-in errors map to fixed messages', () => {
   assert.match(msg('auth_error=google_failed'), /Google sign-in failed/);
   assert.match(msg('auth_error=google_failed&detail=invalid_state'), /expired/);
-  assert.match(msg('auth_error=signup_disabled'), /invite-only/);
+  assert.match(msg('auth_error=signup_disabled'), /already belongs/);
   assert.match(msg('auth_error=email_not_verified'), /confirm your email/);
 });
 

@@ -16,8 +16,8 @@
 #        must answer 403 to a non-admin user.
 #     b. Two-user isolation: user B cannot see user A's saved integrations,
 #        pending agent actions or memory, and cannot approve or reject A's action.
-#   Phase 2 — invite-only signup (OWNER_USERNAME set, as in production):
-#     c. Both a different username and the configured owner username are refused.
+#   Phase 2 — public signup (OWNER_USERNAME set, as in production):
+#     c. An ordinary username succeeds, while the configured owner name is reserved.
 #
 # server/tests/routeGuards.test.js complements this statically: it fails if any
 # route is added without requireAuth/requireAdmin and without being on its
@@ -384,7 +384,7 @@ stop_server
 
 # ═══════════════════════════════════════════════════════════════════════════════
 echo ""
-echo "==> PHASE 2 — invite-only signup (OWNER_USERNAME=${OWNER_NAME}). Fresh server on port ${PORT}"
+echo "==> PHASE 2 — public signup with owner username reserved (OWNER_USERNAME=${OWNER_NAME}). Fresh server on port ${PORT}"
 start_server "$OWNER_NAME"
 
 # mktemp, not a fixed /tmp name: curl -o would follow a symlink planted at a
@@ -394,11 +394,11 @@ STRANGER_STATUS=$(curl -s -o "$STRANGER_FILE" -w "%{http_code}" -X POST "$BASE_U
   -H "Content-Type: application/json" \
   -d "{\"username\":\"stranger_${RUN_ID}\",\"password\":\"${TEST_PASS}\"}")
 STRANGER_BODY=$(cat "$STRANGER_FILE" 2>/dev/null); rm -f "$STRANGER_FILE"
-assert_status   "signup with a username that is not the owner is refused" 400 "$STRANGER_STATUS"
-assert_contains "the refusal says signups are invite-only" "$STRANGER_BODY" "invite-only"
+assert_status   "public signup works with an owner configured" 200 "$STRANGER_STATUS"
+assert_contains "new user gets a session" "$STRANGER_BODY" "token"
 
 OWNER_RESP=$(signup "$OWNER_NAME")
-assert_contains "public signup cannot claim even the owner username" "$OWNER_RESP" "invite-only"
+assert_contains "public signup cannot claim the owner username" "$OWNER_RESP" "reserved"
 
 # The gate ignores letter case, matching how usernames are stored (lowercased).
 CASE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/auth/signup" \
@@ -410,7 +410,7 @@ stop_server
 
 echo ""
 if [[ "$FAILURES" -eq 0 ]]; then
-  echo "SMOKE TEST PASSED — routes reject requests with no token (401), admin routes refuse non-admins (403), users cannot see or act on each other's data, and signup is invite-only when OWNER_USERNAME is set."
+  echo "SMOKE TEST PASSED — routes reject requests with no token (401), admin routes refuse non-admins (403), users cannot see or act on each other's data, and public signup reserves the owner username."
   exit 0
 else
   echo "SMOKE TEST FAILED — $FAILURES check(s) failed. Server log:"

@@ -17,7 +17,7 @@ import MobileTabBar from './components/MobileTabBar.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import AuthPage from './AuthPage.jsx';
 import OnboardingWizard from './OnboardingWizard.jsx';
-import { inviteTokenFromHash, setupGoalKey } from './accessFlow.js';
+import { setupGoalKey } from './accessFlow.js';
 import { FIRST_TASKS } from '../../shared/firstTasks.mjs';
 import SettingsPage from './SettingsPage.jsx';
 import AdminPage from './AdminPage.jsx';
@@ -91,8 +91,6 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [chatPrompt, setChatPrompt] = useState('');
-  const [pendingInvite, setPendingInvite] = useState(() => Boolean(inviteTokenFromHash(window.location.hash)));
-  const [authPageVersion, setAuthPageVersion] = useState(0);
 
   const isLoggedIn = Boolean(user);
 
@@ -103,7 +101,6 @@ export default function App() {
   }
 
   function handleAuth(newUser, isSignup, goal) {
-    setPendingInvite(false);
     applyUser(newUser);
     // The status loaded at start-up (if any) belonged to a previous session, and a
     // password sign-in does not remount the app: load this account's now (#420).
@@ -294,14 +291,6 @@ export default function App() {
         window.history.replaceState({}, '', '/');
       }
     }
-    // Pasting an invitation into this tab can change only the fragment, without
-    // reloading React. Recheck the account choice and remount a signed-out form.
-    function onHashChange() {
-      setPendingInvite(Boolean(inviteTokenFromHash(window.location.hash)));
-      setAuthPageVersion((version) => version + 1);
-    }
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   if (!authChecked) {
@@ -320,30 +309,9 @@ export default function App() {
   if (!user)
     return (
       <>
-        <AuthPage key={authPageVersion} onAuth={handleAuth} />
+        <AuthPage onAuth={handleAuth} />
         <ToastContainer />
       </>
-    );
-  if (pendingInvite)
-    return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
-        <div style={{ maxWidth: 460, padding: 28, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16 }}>
-          <h1 style={{ fontSize: 26, fontWeight: 600, marginBottom: 12 }}>You are already signed in</h1>
-          <p style={{ marginBottom: 18 }}>You are using {user.username}. Sign out to create the account for this invitation.</p>
-          <button className="primary" onClick={handleLogout}>
-            Sign out and use invitation
-          </button>
-          <button
-            onClick={() => {
-              window.history.replaceState({}, '', window.location.pathname + window.location.search);
-              setPendingInvite(false);
-            }}
-            style={{ marginTop: 12 }}
-          >
-            Continue with my current account
-          </button>
-        </div>
-      </div>
     );
   if (showOnboarding) return <OnboardingWizard user={user} onUserChange={applyUser} onComplete={handleOnboardingComplete} />;
 

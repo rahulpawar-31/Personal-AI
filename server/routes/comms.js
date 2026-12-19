@@ -20,12 +20,12 @@ router.get('/api/emails', requireAuth, async (req, res) => {
   const cached = await getEmailCache(uid);
   if (cached) return res.json(cached.data);
   try {
-    const data = await gmail.triageInbox(uid, 15);
+    const data = await gmail.triageInbox(uid, 15, { throwOnError: true });
     await setEmailCache(uid, data);
     res.json(data);
   } catch (e) {
     if (e.code === 'GOOGLE_AUTH_REQUIRED') return res.status(401).json({ error: 'google_auth_required' });
-    res.status(500).json({ error: e.message });
+    res.status(503).json({ error: 'Mail could not be checked. Try again or reconnect it in Settings.' });
   }
 });
 

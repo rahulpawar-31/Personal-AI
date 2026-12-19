@@ -31,7 +31,7 @@ Personal AI Command Center — an autonomous agent that manages Gmail, Google Ca
 
 ## Setup
 
-For the hosted private beta, see [access requests, invitations, and first task setup](docs/beta-access.md). New users choose one task and connect only the tool they need; the instructions below are for running your own deployment.
+Anyone can create a standard account and choose a first task. See [account creation and first task setup](docs/beta-access.md). The instructions below are for running your own deployment.
 
 ### 1. Clone and install
 
