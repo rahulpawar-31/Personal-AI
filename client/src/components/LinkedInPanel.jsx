@@ -163,7 +163,7 @@ export default function LinkedInPanel({ health = {} }) {
         body: JSON.stringify({ original: draft.variants[0].body, edited: body, type: 'linkedin', postNow }),
       });
       const data = await r.json().catch(() => null);
-      const outcome = approveOutcome(postNow, r.ok, data);
+      const outcome = approveOutcome(postNow, r.status, data);
       setStatus(outcome.message);
       if (!outcome.done) return;
       setDraft(null);
