@@ -44,6 +44,19 @@ test('saved keys that cannot be loaded are an error, not an empty repository', a
   for (const path of [...paths, '/api/github/repos']) assert.equal((await fetch(base + path)).status, 503, path);
 });
 
+test('a missing token or repository is an error, not an empty list', async (t) => {
+  fakeGitHub(t, async () => assert.fail('GitHub should not be asked'));
+  for (const incomplete of [{ GITHUB_REPOS: 'me/app' }, { GITHUB_TOKEN: 'synthetic-token' }, {}]) {
+    const base = await serve(t, async () => incomplete);
+    for (const path of paths) assert.equal((await fetch(base + path)).status, 503, `${path} ${Object.keys(incomplete)}`);
+  }
+});
+
+test('with no repository saved, the list of repositories is still an empty list', async (t) => {
+  const base = await serve(t, async () => ({}));
+  assert.deepEqual(await (await fetch(`${base}/api/github/repos`)).json(), []);
+});
+
 test('a repository with nothing in it still answers with empty lists', async (t) => {
   fakeGitHub(t, async () => new Response('[]'));
   const base = await serve(t);

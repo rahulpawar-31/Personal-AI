@@ -12,18 +12,24 @@ const strict = { throwOnError: true };
 export function createGitHubRouter({ requireAuth = defaultRequireAuth, getUserCreds: loadCreds = getUserCreds } = {}) {
   const router = Router();
 
-  const read = (what, load) => async (req, res) => {
-    try {
-      res.json(await load(req.query.repo, await loadCreds(req.user.userId, strict)));
-    } catch {
-      res.status(503).json({ error: `GitHub ${what} could not be checked. Try again or check its connection in Settings.` });
-    }
-  };
+  // Without a token or a repository the service answers [] without asking GitHub,
+  // so only the list of repositories itself may be read then.
+  const read =
+    (what, load, { needsGitHub = true } = {}) =>
+    async (req, res) => {
+      try {
+        const creds = await loadCreds(req.user.userId, strict);
+        if (needsGitHub && !github.isConfigured(creds)) throw new Error('GitHub not configured');
+        res.json(await load(req.query.repo, creds));
+      } catch {
+        res.status(503).json({ error: `GitHub ${what} could not be checked. Try again or check its connection in Settings.` });
+      }
+    };
 
   router.get(
     '/api/github/repos',
     requireAuth,
-    read('repositories', (_repo, creds) => github.getRepos(creds))
+    read('repositories', (_repo, creds) => github.getRepos(creds), { needsGitHub: false })
   );
 
   router.get(
