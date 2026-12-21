@@ -19,6 +19,7 @@ dist/
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/build-task/
+!.claude/skills/verify/
 .vercel
 server/brief_prefs.json
 server/digests.json

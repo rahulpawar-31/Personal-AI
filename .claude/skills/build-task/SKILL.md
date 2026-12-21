@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 You are the orchestrator for this task: $ARGUMENTS
 
-1. **Check.** `git status` must be clean; if not, stop and tell me. Create a branch `ship/<short-name>` and note the starting commit (`git rev-parse HEAD`).
+1. **Check.** `git status` must be clean; if not, stop and tell me. Run `git fetch origin`; if it fails, stop and tell me. Create the branch with `git switch --no-track -c ship/<short-name> origin/main` and note the starting commit (`git rev-parse HEAD`).
 2. **Plan.** Read the relevant code. Split the task into 1-3 pieces that do not edit the same files. Use one worker if it does not split cleanly.
 3. **Evals.** Before any code is written, list pass/fail checks: correct behaviour, edge cases, one end-to-end check. Show me the plan and checks, then wait for my OK.
 4. **Work.** Give each piece to a `worker` subagent, in parallel. Pass the piece, the files and the checks that apply. Run dependent pieces only after the earlier ones are merged.
