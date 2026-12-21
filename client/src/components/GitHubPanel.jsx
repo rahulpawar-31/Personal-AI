@@ -6,6 +6,7 @@ import NotConnected from './NotConnected.jsx';
 import { LoadingState, ErrorState } from './ui/States.jsx';
 import { readList } from '../lib/readList.js';
 import { latestOnly } from '../lib/latestOnly.js';
+import { noBranchesFound } from '../lib/noBranchesFound.js';
 
 export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, userId }) {
   const [repos, setRepos] = useState([]);
@@ -14,7 +15,7 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
   const [merged, setMerged] = useState([]);
   const [issues, setIssues] = useState([]);
   const [contributions, setContributions] = useState(null);
-  const [branches, setBranches] = useState([]);
+  const [branches, setBranches] = useState(null); // null until loaded, so it never reads as none
   const [changelog, setChangelog] = useState('');
   const [loading, setLoading] = useState(false);
   const [contribLoad, setContribLoad] = useState(false);
@@ -68,7 +69,7 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
     setPrs([]);
     setMerged([]);
     setIssues([]);
-    setBranches([]);
+    setBranches(null);
     setFailed([]);
     setChecked(false);
     setBranchError(false);
@@ -103,10 +104,10 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
     if (tab === 'contributions' && !contributions && activeRepo) loadContributions();
   }, [tab, activeRepo]);
 
-  // Load branches when tab switches to it
+  // Load branches when tab switches to it, or when the ones shown are dropped
   useEffect(() => {
-    if (tab === 'branches' && !branches.length && activeRepo) loadBranches();
-  }, [tab, activeRepo]);
+    if (tab === 'branches' && branches === null && activeRepo) loadBranches();
+  }, [tab, activeRepo, branches === null]);
 
   async function load(repo) {
     const isCurrent = listRequests.next();
@@ -278,7 +279,6 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
                       onClick={() => {
                         setActiveRepo(r);
                         setContributions(null);
-                        setBranches([]);
                       }}
                       style={{
                         fontFamily: 'var(--font-mono)',
@@ -354,8 +354,9 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
               }
               load(activeRepo);
               setContributions(null);
-              setBranches([]);
-              if (tab === 'branches') loadBranches();
+              // Dropping the list reloads it; with none loaded, ask directly.
+              if (tab === 'branches' && branches === null) loadBranches();
+              setBranches(null);
             }}
             disabled={loading}
             style={{
@@ -724,7 +725,7 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
             <ErrorState title="Branches could not be checked" description="Check the GitHub connection in Settings, then try again." onRetry={loadBranches} />
           )}
 
-          {!branchLoad && branches.length > 0 && (
+          {!branchLoad && branches?.length > 0 && (
             <>
               {/* Summary */}
               <div className="grid-stat-3" style={{ marginBottom: 18 }}>
@@ -853,7 +854,7 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
             </>
           )}
 
-          {!branchLoad && !branchError && branches.length === 0 && (
+          {noBranchesFound({ branches, loading: branchLoad, error: branchError }) && (
             <p style={{ fontSize: 14, color: 'var(--muted)', textAlign: 'center', padding: '40px 0' }}>No branches found.</p>
           )}
         </div>
