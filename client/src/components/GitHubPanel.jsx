@@ -6,6 +6,7 @@ import NotConnected from './NotConnected.jsx';
 import { LoadingState, ErrorState } from './ui/States.jsx';
 import { readList } from '../lib/readList.js';
 import { latestOnly } from '../lib/latestOnly.js';
+import { readContributions } from '../lib/readContributions.js';
 import { noBranchesFound } from '../lib/noBranchesFound.js';
 
 export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, userId }) {
@@ -35,6 +36,7 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
   const shownRepo = useRef('');
   const [listRequests] = useState(latestOnly);
   const [branchRequests] = useState(latestOnly);
+  const [contribRequests] = useState(latestOnly);
 
   const connected = Boolean(health.github);
   const cache = useCache('devos_github', 10 * 60 * 1000);
@@ -64,8 +66,11 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
     shownRepo.current = repo;
     listRequests.cancel();
     branchRequests.cancel();
+    contribRequests.cancel();
     setLoading(false);
     setBranchLoad(false);
+    setContribLoad(false);
+    setContributions(null);
     setPrs([]);
     setMerged([]);
     setIssues([]);
@@ -99,10 +104,10 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
     load(activeRepo);
   }, [refreshKey]);
 
-  // Load contributions when tab switches to it
+  // Load contributions when tab switches to it, or when the ones shown are dropped
   useEffect(() => {
-    if (tab === 'contributions' && !contributions && activeRepo) loadContributions();
-  }, [tab, activeRepo]);
+    if (tab === 'contributions' && contributions === null && activeRepo) loadContributions();
+  }, [tab, activeRepo, contributions === null]);
 
   // Load branches when tab switches to it, or when the ones shown are dropped
   useEffect(() => {
@@ -142,16 +147,13 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
   }
 
   async function loadContributions() {
+    const isCurrent = contribRequests.next();
     setContribLoad(true);
-    try {
-      const q = activeRepo ? `?repo=${encodeURIComponent(activeRepo)}` : '';
-      const data = await apiFetch(`/api/github/contributions${q}`).then((r) => r.json());
-      setContributions(data && !data.error ? data : null);
-    } catch {
-      setContributions(null);
-    } finally {
-      setContribLoad(false);
-    }
+    const q = activeRepo ? `?repo=${encodeURIComponent(activeRepo)}` : '';
+    const data = await readContributions(apiFetch(`/api/github/contributions${q}`));
+    if (!isCurrent()) return;
+    setContributions(data);
+    setContribLoad(false);
   }
 
   async function loadBranches() {
@@ -278,7 +280,6 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
                       title={r}
                       onClick={() => {
                         setActiveRepo(r);
-                        setContributions(null);
                       }}
                       style={{
                         fontFamily: 'var(--font-mono)',
@@ -353,9 +354,10 @@ export default function GitHubPanel({ health = {}, refreshKey, onGoToSettings, u
                 return;
               }
               load(activeRepo);
-              setContributions(null);
-              // Dropping the list reloads it; with none loaded, ask directly.
+              // Dropping what is shown reloads it; with nothing loaded, ask directly.
+              if (tab === 'contributions' && contributions === null) loadContributions();
               if (tab === 'branches' && branches === null) loadBranches();
+              setContributions(null);
               setBranches(null);
             }}
             disabled={loading}
