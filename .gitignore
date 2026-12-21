@@ -15,6 +15,10 @@ dist/
 .claude/*
 !.claude/settings.json
 !.claude/hooks/
+!.claude/agents/
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/build-task/
 .vercel
 server/brief_prefs.json
 server/digests.json
