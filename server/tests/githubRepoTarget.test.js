@@ -62,3 +62,19 @@ test('closing an issue in an unknown repository reports that, not a missing issu
   await assert.rejects(executeAction('close_issue', { taskId: 7, repo: 'sandbox' }, '', creds), /not one of your configured repositories/);
   assert.deepEqual(urls, []);
 });
+
+test('asking which repository is marked as stopped before anything was sent', async (t) => {
+  const urls = recordFetch(t);
+  const result = await executeAction('delete_issue', { taskId: 7 }, '', creds);
+  assert.match(result.error, /Which repo/);
+  assert.equal(result.notStarted, true);
+  assert.deepEqual(urls, []);
+});
+
+test('a close that GitHub rejects is not marked, since a write was attempted', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 500 }));
+  t.mock.method(console, 'error', () => {});
+  const result = await executeAction('close_issue', { taskId: 7, repo: 'side-app' }, '', creds);
+  assert.ok(result.error);
+  assert.notEqual(result.notStarted, true);
+});
