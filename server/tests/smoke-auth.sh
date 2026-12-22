@@ -326,6 +326,13 @@ curl -s -o /dev/null -X POST "$BASE_URL/api/integrations" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"service":"notion","keyName":"NOTION_TASKS_DB_ID","keyValue":"00000000000000000000000000000000"}'
 
+echo "==> A key name that would write onto Object.prototype is refused, and sign-in still works"
+assert_status "hostile integration name refused" 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/integrations" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"service":"__proto__","keyName":"toString","keyValue":"x"}')"
+assert_status "integrations still list after the refused save" 200 "$(status "$TOKEN" GET /api/integrations)"
+assert_status "another account is still signed in" 200 "$(status "$TOKEN_B" GET /api/integrations)"
+
 echo "==> Auth checks: the original panel routes (200 with a valid token)"
 run_routes \
   "email (list)|GET|/api/emails||200" \

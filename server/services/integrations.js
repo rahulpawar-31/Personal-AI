@@ -15,12 +15,10 @@ import { fileURLToPath } from 'url';
 import { getPool } from './db.js';
 import { encrypt, decrypt, needsReencrypt, inspectCiphertext, hasPreviousSecret } from './encryption.js';
 import { encryptionStatus as statusOf, reencryptAll as reencryptWith } from './reencrypt.js';
-import {
-  createPostgresIntegrationStore, createJsonFileIntegrationStore,
-} from './stores/integrationStore.js';
+import { createPostgresIntegrationStore, createJsonFileIntegrationStore } from './stores/integrationStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const FILE      = path.join(__dirname, '..', 'integrations.json');
+const FILE = path.join(__dirname, '..', 'integrations.json');
 
 function currentStore() {
   const pool = getPool();
@@ -40,6 +38,33 @@ export async function encryptionStatus() {
 export async function reencryptAll(options = {}) {
   return reencryptWith({ store: currentStore(), cipher, ...options });
 }
+
+// ─── Key names ────────────────────────────────────────────────────────────────
+
+// The only pairs a user may save through the generic key route. Google's tokens
+// are left out on purpose: only the OAuth flow writes them.
+const SAVEABLE_KEYS = Object.freeze({
+  gemini: ['GEMINI_API_KEY'],
+  groq: ['GROQ_API_KEY'],
+  todoist: ['TODOIST_API_KEY'],
+  notion: ['NOTION_API_KEY', 'NOTION_TASKS_DB_ID', 'NOTION_NOTES_DB_ID'],
+  github: ['GITHUB_TOKEN', 'GITHUB_OWNER', 'GITHUB_REPO', 'GITHUB_REPOS'],
+  trello: ['TRELLO_API_KEY', 'TRELLO_TOKEN', 'TRELLO_BOARD_ID'],
+  slack: ['SLACK_BOT_TOKEN', 'SLACK_USER_ID'],
+  linkedin: ['LINKEDIN_WEBHOOK_URL'],
+});
+
+/** A message for the user when this pair may not be saved, otherwise null. */
+export function integrationNameProblem(service, keyName) {
+  if (Object.hasOwn(SAVEABLE_KEYS, service) && SAVEABLE_KEYS[service].includes(keyName)) return null;
+  return 'That service or key name is not supported';
+}
+
+// Stored names become object keys. A name every object already has, such as
+// "__proto__", would write onto Object.prototype and change the whole process,
+// so rows saved before names were checked are ignored when read.
+const isReservedName = (name) => name === 'prototype' || name in Object.prototype;
+const usableRows = (rows) => rows.filter((r) => !isReservedName(r.service) && !isReservedName(r.keyName));
 
 // ─── Core operations ──────────────────────────────────────────────────────────
 
@@ -73,17 +98,23 @@ export async function listKeys(userId) {
  * Used at request time to inject credentials into service calls.
  */
 export async function getUserCredentials(userId) {
-  const rows  = await currentStore().listForUser(userId);
+  const rows = usableRows(await currentStore().listForUser(userId));
   const creds = {};
   let unreadable = 0;
   for (const { keyName, keyValue } of rows) {
-    try { creds[keyName] = decrypt(keyValue); }
-    catch { unreadable += 1; } // skipped — but not silently, see the warning below
+    try {
+      creds[keyName] = decrypt(keyValue);
+    } catch {
+      unreadable += 1;
+    } // skipped — but not silently, see the warning below
   }
   // After ENCRYPTION_SECRET changes every key fails to decrypt and every
   // integration looks "not connected". Say so in the log (never the values).
   if (unreadable > 0) {
-    logger.warn('services/integrations:85', `[integrations] ${unreadable} saved key(s) for user ${userId} could not be decrypted — was ENCRYPTION_SECRET changed?`);
+    logger.warn(
+      'services/integrations:85',
+      `[integrations] ${unreadable} saved key(s) for user ${userId} could not be decrypted — was ENCRYPTION_SECRET changed?`
+    );
   }
   return creds;
 }
@@ -106,21 +137,21 @@ export function countSavedKeys(keysWithMeta) {
 // so the admin page and Settings never disagree. A service not listed here is
 // connected if any of its keys is readable, so a new service never disappears.
 const PRIMARY_KEY = {
-  gemini:   'GEMINI_API_KEY',
-  groq:     'GROQ_API_KEY',
-  todoist:  'TODOIST_API_KEY',
-  notion:   'NOTION_API_KEY',
-  github:   'GITHUB_TOKEN',
-  trello:   'TRELLO_API_KEY',
-  slack:    'SLACK_BOT_TOKEN',
+  gemini: 'GEMINI_API_KEY',
+  groq: 'GROQ_API_KEY',
+  todoist: 'TODOIST_API_KEY',
+  notion: 'NOTION_API_KEY',
+  github: 'GITHUB_TOKEN',
+  trello: 'TRELLO_API_KEY',
+  slack: 'SLACK_BOT_TOKEN',
   linkedin: 'LINKEDIN_WEBHOOK_URL',
-  google:   'GOOGLE_OAUTH_TOKENS',
+  google: 'GOOGLE_OAUTH_TOKENS',
 };
 
 function isServiceConnected(service, keys) {
   const primary = PRIMARY_KEY[service];
   if (primary) return Boolean(keys[primary]) && !keys[primary].unreadable;
-  return Object.values(keys).some(meta => !meta?.unreadable);
+  return Object.values(keys).some((meta) => !meta?.unreadable);
 }
 
 /**
@@ -151,7 +182,8 @@ export function describeKeys(keysWithMeta) {
   for (const [service, keys] of Object.entries(keysWithMeta ?? {})) {
     for (const [keyName, meta] of Object.entries(keys)) {
       rows.push({
-        service, keyName,
+        service,
+        keyName,
         updatedAt: meta?.updatedAt ?? null,
         unreadable: Boolean(meta?.unreadable),
         serviceConnected: connected.has(service),
@@ -173,9 +205,13 @@ export async function deleteService(userId, service) {
  * can ask the user to re-enter it instead of showing a healthy connection.
  */
 export async function listKeysWithMeta(userId) {
-  const rows   = await currentStore().listForUser(userId);
+  return keyMetaByService(await currentStore().listForUser(userId));
+}
+
+/** The shape listKeysWithMeta() returns, built from stored rows. */
+export function keyMetaByService(rows) {
   const result = {};
-  for (const row of rows) {
+  for (const row of usableRows(rows)) {
     let meta;
     try {
       meta = { updatedAt: row.updatedAt, keyHint: maskKey(decrypt(row.keyValue)) };
