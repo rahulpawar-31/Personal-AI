@@ -111,10 +111,13 @@ export function emptyReplyError() {
 // Resolves with the first success. If every provider fails, throws an error with
 // code AI_UNAVAILABLE and status 503 whose message names each provider's cause.
 // A provider that does not answer in time counts as failed, like any other error.
+// shouldRetry lets callers stop the entire chain once an attempt has begun
+// external work that another whole-agent invocation must not repeat.
 export async function runWithFallback(candidates, attempt, {
   maxToolRetries = MAX_TOOL_RETRIES, warn = (...details) => logger.warn('ai.provider.failure', ...details),
   attemptTimeoutMs = ATTEMPT_TIMEOUT_MS, totalTimeoutMs = TOTAL_TIMEOUT_MS, now = Date.now,
   health = providerHealth, label = 'agent',
+  shouldRetry = () => true,
 } = {}) {
   const deadline = now() + totalTimeoutMs;
   const keyOf = c => c.healthKey ?? c.provider;
@@ -138,8 +141,11 @@ export async function runWithFallback(candidates, attempt, {
         if (failure.code === 'AI_TIMEOUT') {
           health.recordTimeout(keyOf(candidate), now());
           warn('Provider timeout', { provider: candidate.provider, code: 'ETIMEDOUT' });
+          if (!shouldRetry(err)) throw err;
           break; // a retry of the same model would likely hang again
         }
+
+        if (!shouldRetry(err)) throw err;
 
         if (/tool_use_failed|failed_generation/.test(failure.message) && n < maxToolRetries) {
           warn('Retrying tool format', { provider: candidate.provider, code: 'tool_use_failed', attempt: n + 1 });

@@ -7,12 +7,19 @@ server/state.json
 server/users.json
 server/integrations.json
 server/pending_actions.json
+server/chat_requests.json
+server/chat_requests.json.*.tmp
 server/fix-notion-token.mjs
 dist/
 .DS_Store
 .claude/*
 !.claude/settings.json
 !.claude/hooks/
+!.claude/agents/
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/build-task/
+!.claude/skills/verify/
 .vercel
 server/brief_prefs.json
 server/digests.json
@@ -28,3 +35,5 @@ server/refresh_sessions.json
 !.env.example
 !.env.*.example
 server/memory_*.json
+server/access.json
+server/access.json.*.tmp

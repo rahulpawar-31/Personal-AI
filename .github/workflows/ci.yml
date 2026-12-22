@@ -56,7 +56,7 @@ jobs:
       - name: Client unit tests
         run: npm test --prefix client
 
-      - name: Auth smoke test (route guards, two-user isolation, invite-only signup)
+      - name: Auth smoke test (route guards, two-user isolation, public signup)
         run: bash server/tests/smoke-auth.sh
 
       - name: Server unit tests

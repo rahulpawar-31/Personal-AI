@@ -1,0 +1,156 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readReportSource, reportCoverage, reportCaveat } from '../lib/reportSources.js';
+
+process.env.JWT_SECRET = 'report-sources-synthetic-test-secret-32-chars';
+const { buildDigest } = await import('../lib/digest.js');
+const { buildWrapup, formatWrapupSlack, withoutOpenTask } = await import('../lib/wrapup.js');
+const github = (await import('../services/github.js')).default;
+const trello = (await import('../services/trello.js')).default;
+
+const NOW = '2026-12-03T09:00:00.000Z';
+const clock = () => new Date(NOW);
+const creds = { TODOIST_API_KEY: 'synthetic', NOTION_API_KEY: 'synthetic', NOTION_TASKS_DB_ID: 'tasks', GITHUB_TOKEN: 'synthetic', GITHUB_REPOS: 'example/one', TRELLO_API_KEY: 'synthetic', TRELLO_TOKEN: 'synthetic', TRELLO_BOARD_ID: 'board' };
+function digestDeps(overrides = {}) {
+  return {
+    creds: async () => creds, connected: () => true,
+    emails: async () => [], events: async () => [], conflicts: async () => [],
+    notionTasks: async () => [], todoistTasks: async () => [], stalePRs: async () => [],
+    staleCards: async () => [], content: async () => [], ...overrides,
+  };
+}
+const fail = async () => { throw new Error('provider failed with Bearer synthetic-secret-value'); };
+
+test('one failed digest source preserves the successful sources and has no false fetch time', async () => {
+  const report = await buildDigest(1, { now: clock, deps: digestDeps({
+    notionTasks: fail, todoistTasks: async () => [{ id: 't', title: 'Still available', source: 'todoist' }],
+  }) });
+  assert.equal(report.coverage.status, 'partial');
+  assert.equal(report.sources.notion.status, 'error');
+  assert.equal(report.sources.notion.fetchedAt, null);
+  assert.equal(report.sources.notion.checkedAt, NOW);
+  assert.equal(report.sources.todoist.fetchedAt, NOW);
+  assert.equal(report.sources.todoist.status, 'ok');
+  assert.deepEqual(report.tasks.tasks.map(t => t.title), ['Still available']);
+  assert.equal(report.sources.gmail.status, 'empty');
+  assert.match(report.sources.gmail.coverage, /15 unread/);
+  assert.doesNotMatch(JSON.stringify(report), /synthetic-secret-value|Bearer/);
+});
+
+test('all connected sources failing is unavailable rather than a successful empty report', async () => {
+  const deps = digestDeps(Object.fromEntries(['emails', 'events', 'conflicts', 'notionTasks', 'todoistTasks', 'stalePRs', 'staleCards', 'content'].map(key => [key, fail])));
+  const report = await buildDigest(1, { now: clock, deps });
+  assert.equal(report.coverage.status, 'unavailable');
+  assert.equal(report.coverage.checkedSources, 0);
+  assert.equal(report.coverage.unavailableSources, 8);
+  assert.match(reportCaveat(report), /Incomplete report/);
+});
+
+test('genuinely empty successful reads and disconnected tools have different states', async () => {
+  const empty = await buildDigest(1, { now: clock, deps: digestDeps() });
+  assert.equal(empty.coverage.status, 'complete');
+  assert.equal(empty.sources.notion.status, 'empty');
+  assert.equal(reportCaveat(empty), '');
+  const disconnected = await buildDigest(1, { now: clock, deps: digestDeps({ creds: async () => ({}), connected: () => false, emails: fail }) });
+  assert.equal(disconnected.coverage.status, 'not_connected');
+  assert.ok(Object.values(disconnected.sources).every(s => s.status === 'not_connected' && s.fetchedAt === null));
+  assert.match(reportCaveat(disconnected), /No report sources are connected/);
+});
+
+test('credential-store failures fail the report instead of mislabelling all tools disconnected', async () => {
+  await assert.rejects(buildDigest(1, { deps: digestDeps({ creds: fail }) }), /provider failed/);
+});
+
+test('source metadata and results are isolated between users', async () => {
+  const deps = digestDeps({
+    creds: async uid => ({ TODOIST_API_KEY: `synthetic-${uid}` }), connected: () => false,
+    todoistTasks: async c => [{ id: c.TODOIST_API_KEY, title: c.TODOIST_API_KEY }],
+  });
+  const [a, b] = await Promise.all([buildDigest(1, { deps }), buildDigest(2, { deps })]);
+  assert.equal(a.tasks.tasks[0].id, 'synthetic-1');
+  assert.equal(b.tasks.tasks[0].id, 'synthetic-2');
+  a.sources.todoist.status = 'error';
+  assert.equal(b.sources.todoist.status, 'ok');
+});
+
+test('each source records completion time separately from report generation', async () => {
+  let tick = 0;
+  const source = await readReportSource({ label: 'Tasks', coverage: 'Today', read: async () => [] }, () => new Date(Date.parse(NOW) + tick++ * 1000));
+  assert.equal(source.source.checkedAt, NOW);
+  assert.equal(source.source.fetchedAt, '2026-12-03T09:00:01.000Z');
+  const disconnected = await readReportSource({ label: 'Tasks', connected: false, read: fail }, clock);
+  assert.equal(reportCoverage({ tasks: disconnected.source }).status, 'not_connected');
+});
+
+function wrapupDeps(overrides = {}) {
+  return {
+    timezone: async () => 'UTC', creds: async () => creds, connected: () => true,
+    todoistDone: async () => [], todoistOpen: async () => [], notionDone: async () => [], notionOpen: async () => [], events: async () => [], ...overrides,
+  };
+}
+
+test('partial wrap-ups warn in Slack and copied standup, including after moving a task', async () => {
+  const report = await buildWrapup(1, { now: clock(), deps: wrapupDeps({
+    todoistDone: fail, notionOpen: async () => [{ id: 'n', title: 'Available', status: 'In progress', source: 'notion' }],
+  }) });
+  assert.equal(report.coverage.status, 'partial');
+  assert.match(report.standup, /^Incomplete report: Todoist completed tasks/);
+  assert.match(formatWrapupSlack(report), /Incomplete report/);
+  assert.match(withoutOpenTask(report, 'n').standup, /Incomplete report/);
+  assert.doesNotMatch(JSON.stringify(report), /synthetic-secret-value/);
+});
+
+test('an all-error empty wrap-up does not claim nothing remains open', async () => {
+  const report = await buildWrapup(1, { now: clock(), deps: wrapupDeps({ todoistDone: fail, todoistOpen: fail, notionDone: fail, notionOpen: fail, events: fail }) });
+  assert.equal(report.empty, true);
+  assert.equal(report.coverage.status, 'unavailable');
+  assert.match(formatWrapupSlack(report), /Incomplete report/);
+  assert.doesNotMatch(formatWrapupSlack(report), /Nothing completed and nothing left open/);
+});
+
+test('legacy report coverage is unknown, never retroactively asserted complete', () => {
+  assert.match(reportCaveat({ generatedAt: NOW }), /not recorded/);
+});
+
+test('strict GitHub and Trello readers propagate failures which default callers swallow', async () => {
+  const original = globalThis.fetch;
+  const originalError = console.error;
+  globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  console.error = () => {};
+  try {
+    assert.deepEqual(await github.getOpenPRs(undefined, creds), []);
+    await assert.rejects(github.scanStalePRs(undefined, 3, creds, { throwOnError: true }), /503/);
+    await assert.rejects(github.getMergedPRs(undefined, undefined, creds, { throwOnError: true }), /503/);
+    assert.deepEqual(await trello.getCards(creds), []);
+    await assert.rejects(trello.scanStaleCards(5, creds, { throwOnError: true }), /503/);
+  } finally { globalThis.fetch = original; console.error = originalError; }
+});
+
+test('strict Google readers surface missing access instead of a successful empty result', async () => {
+  const gmail = (await import('../services/gmail.js')).default;
+  const calendar = (await import('../services/calendar.js')).default;
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    const absentUser = 900991;
+    assert.deepEqual(await gmail.getInbox(absentUser), []);
+    await assert.rejects(gmail.triageInbox(absentUser, 15, { throwOnError: true }));
+    assert.deepEqual(await calendar.getEventsBetween(absentUser, NOW, NOW), []);
+    await assert.rejects(calendar.getEventsBetween(absentUser, NOW, NOW, { throwOnError: true }));
+    await assert.rejects(calendar.getUpcoming(absentUser, 5, { throwOnError: true }));
+    await assert.rejects(calendar.scanConflicts(absentUser, { throwOnError: true }));
+  } finally { console.error = originalError; }
+});
+
+test('strict Notion completed-task reads report query failures', async () => {
+  const { Client } = await import('@notionhq/client');
+  const notion = await import('../services/notion.js');
+  const request = Client.prototype.request;
+  const originalError = console.error;
+  Client.prototype.request = async () => { throw new Error('synthetic Notion query failure'); };
+  console.error = () => {};
+  try {
+    assert.deepEqual(await notion.getCompletedSince(creds, NOW), []);
+    await assert.rejects(notion.getCompletedSince(creds, NOW, { throwOnError: true }), /synthetic Notion query failure/);
+  } finally { Client.prototype.request = request; console.error = originalError; }
+});

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { authErrorMessage } from '../src/authErrors.js';
 
-const msg = qs => authErrorMessage(new URLSearchParams(qs));
+const msg = (qs) => authErrorMessage(new URLSearchParams(qs));
 
 test('known sign-in errors map to fixed messages', () => {
   assert.match(msg('auth_error=google_failed'), /Google sign-in failed/);
@@ -12,13 +12,12 @@ test('known sign-in errors map to fixed messages', () => {
 });
 
 test('a refused Google sign-in tells an existing user how to get in', () => {
-  // The server sends this code both for an unknown Google account and for an
-  // account whose Google login was never linked (#446), so one wording has to
-  // suit both without saying whether an account exists.
+  // The server sends this code when the email belongs to an account whose Google
+  // login was never linked (#446).
   const text = msg('auth_error=signup_disabled');
   assert.match(text, /If you already have an account/);
   assert.match(text, /username and password, then connect Google in Settings/);
-  assert.match(text, /invite-only/);
+  assert.doesNotMatch(text, /invite/);
 });
 
 test('free text in detail is never shown (a crafted link cannot write its own message)', () => {

@@ -6,6 +6,7 @@ import { nextHourLocal, localToInstantISO } from '../dateInput.js';
 import NotConnected from './NotConnected.jsx';
 import { Modal } from './settings/primitives.jsx';
 import { sameDay, eventsOnDay, eventTimeLabel, eventDurationLabel, dayLabel, dayCellLabel, dayCoverage, dayCoverageNote, isAllDay, parseEventDate } from '../calendarEvents.js';
+import { readGoogleList } from '../lib/readGoogleList.js';
 
 const DAYS = [
   { label: 'Mon', num: 1 }, { label: 'Tue', num: 2 }, { label: 'Wed', num: 3 },
@@ -64,6 +65,8 @@ export default function CalendarPanel({ connected, refreshKey, onConnectGoogle, 
   const [events,    setEvents]   = useState([]);
   const [loading,   setLoading]  = useState(false);
   const [authError, setAuthError] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [showForm,  setShowForm] = useState(false);
   const [selectedDay, setSelectedDay] = useState(() => new Date());
   const [openEvent, setOpenEvent] = useState(null);
@@ -79,15 +82,18 @@ export default function CalendarPanel({ connected, refreshKey, onConnectGoogle, 
   async function load() {
     setLoading(true);
     setAuthError(false);
+    setLoadError(false);
     try {
-      const r = await apiFetch('/api/calendar');
-      if (r.status === 401) {
-        const body = await r.json().catch(() => ({}));
-        if (body.error === 'google_auth_required') setAuthError(true);
+      const result = await readGoogleList(await apiFetch('/api/calendar'));
+      if (result.status !== 'ok') {
+        if (result.status === 'auth') setAuthError(true);
+        else setLoadError(true);
         return;
       }
-      const ev = await r.json();
-      setEvents(Array.isArray(ev) ? ev : []);
+      setEvents(result.items);
+      setHasLoaded(true);
+    } catch {
+      setLoadError(true);
     } finally { setLoading(false); }
   }
 
@@ -138,8 +144,8 @@ export default function CalendarPanel({ connected, refreshKey, onConnectGoogle, 
   const week = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const dayEvents = eventsOnDay(events, selectedDay);
   const meetings = dayEvents.filter(ev => !blockTone(ev.title).fg.includes('success')).length;
-  const coverageNote = dayCoverageNote(dayCoverage(selectedDay, events), dayEvents.length);
-  const free = longestFreeBlock(selectedDay, dayEvents);
+  const coverageNote = hasLoaded && !authError && !loadError ? dayCoverageNote(dayCoverage(selectedDay, events), dayEvents.length) : null;
+  const free = hasLoaded && !authError && !loadError ? longestFreeBlock(selectedDay, dayEvents) : null;
   const comingUp = events.filter(ev => { const s = parseEventDate(ev.start); return s && s > today && !sameDay(s, selectedDay); }).slice(0, 4);
   const weekLabel = `${week[0].toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${week[6].toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
 
@@ -161,17 +167,23 @@ export default function CalendarPanel({ connected, refreshKey, onConnectGoogle, 
     <div>
       {authError && (
         <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ color: 'var(--danger)', fontSize: 14 }}>Google disconnected</span>
+          <span style={{ color: 'var(--danger)', fontSize: 14 }}>Google disconnected. {hasLoaded ? 'Earlier events may be out of date.' : 'Calendar could not be checked.'}</span>
           <button className="primary" style={{ fontSize: 13.5, padding: '0 16px', minHeight: 40 }} onClick={onConnectGoogle}>
             Reconnect
           </button>
+        </div>
+      )}
+      {loadError && (
+        <div role="status" style={{ marginBottom: 12, color: 'var(--danger)', fontSize: 14 }}>
+          Calendar could not be checked. {hasLoaded ? 'Earlier events may be out of date. ' : ''}
+          <button type="button" onClick={load} style={{ minHeight: 40, marginLeft: 8 }}>Try again</button>
         </div>
       )}
 
       <PageHeader
         eyebrow="Inbox & calendar"
         title="Calendar"
-        subtitle={loading ? 'Loading your events…' : dayEvents.length === 0 ? 'Nothing scheduled.' : `${dayEvents.length} ${dayEvents.length === 1 ? 'event' : 'events'}, ${meetings} of them meetings.`}
+        subtitle={loading ? 'Loading your events…' : authError || loadError ? 'Calendar could not be checked.' : !hasLoaded ? 'Checking your calendar…' : dayEvents.length === 0 ? 'Nothing scheduled.' : `${dayEvents.length} ${dayEvents.length === 1 ? 'event' : 'events'}, ${meetings} of them meetings.`}
       >
         <div role="group" aria-label="Day" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {week.map(d => {
@@ -227,7 +239,7 @@ export default function CalendarPanel({ connected, refreshKey, onConnectGoogle, 
           })}
           {dayEvents.length === 0 && (
             <div style={{ padding: '36px 0', textAlign: 'center', color: 'var(--muted)', fontSize: 15, borderTop: '1px solid var(--border)' }}>
-              {coverageNote ?? 'Nothing scheduled. A clear day.'}
+              {authError || loadError ? 'Calendar could not be checked, so this day is not confirmed clear.' : !hasLoaded ? 'Checking calendar…' : coverageNote ?? 'Nothing scheduled. A clear day.'}
             </div>
           )}
           {dayEvents.length > 0 && coverageNote && <p style={{ fontSize: 13, color: 'var(--muted)', paddingTop: 10 }}>{coverageNote}</p>}
@@ -236,9 +248,9 @@ export default function CalendarPanel({ connected, refreshKey, onConnectGoogle, 
         <aside aria-label="Free time" style={{ flex: '1 1 280px', maxWidth: 360, display: 'flex', flexDirection: 'column', gap: 20 }}>
           <section style={{ background: 'var(--sidebar-bg)', color: 'var(--bg)', borderRadius: 16, padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--accent-soft)' }}>Longest free block</span>
-            <span style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.01em' }}>{free ? `${hhmm(free.start)} – ${hhmm(free.end)}` : 'No free block'}</span>
+            <span style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.01em' }}>{authError || loadError || !hasLoaded ? 'Unknown' : free ? `${hhmm(free.start)} – ${hhmm(free.end)}` : 'No free block'}</span>
             <span style={{ fontSize: 14, color: '#B9B8B1', lineHeight: 1.5 }}>
-              {free ? 'The longest stretch with nothing booked between 08:00 and 18:00.' : 'Nothing free of 30 minutes or more between 08:00 and 18:00.'}
+              {authError || loadError || !hasLoaded ? 'Free time cannot be confirmed until the calendar loads.' : free ? 'The longest stretch with nothing booked between 08:00 and 18:00.' : 'Nothing free of 30 minutes or more between 08:00 and 18:00.'}
             </span>
             {free && (
               <button type="button" onClick={() => protectBlock(free)} style={{ marginTop: 6, minHeight: 44, borderRadius: 10, background: 'var(--accent-soft)', color: '#0E1A15', fontSize: 14.5, fontWeight: 600 }}>

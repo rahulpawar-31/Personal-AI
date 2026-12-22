@@ -1,7 +1,8 @@
 import * as integrations from '../services/integrations.js';
 
-export async function getUserCreds(userId) {
-  return integrations.getUserCredentials(userId).catch(() => ({}));
+export async function getUserCreds(userId, { throwOnError = false } = {}) {
+  try { return await integrations.getUserCredentials(userId); }
+  catch (error) { if (throwOnError) throw error; return {}; }
 }
 
 export function notionReady(creds = {}) {

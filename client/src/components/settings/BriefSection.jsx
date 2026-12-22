@@ -25,6 +25,7 @@ export default function BriefSection() {
   const [form, setForm]     = useState(null);   // null until the saved settings load
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState(null);
+  const [delivery, setDelivery] = useState(null);
 
   useEffect(() => {
     let alive = true;
@@ -40,6 +41,7 @@ export default function BriefSection() {
           const saved = await apiFetch('/api/digest/settings', { method: 'PUT', body: JSON.stringify({ timezone: tz }) });
           if (saved.ok) d = await saved.json();
         }
+        if (alive) setDelivery(d.delivery ?? null);
         if (alive) setForm({
           enabled: d.enabled, time: d.time, timezone: d.timezone ?? d.serverTimezone, channel: d.channel,
           wrapupEnabled: d.wrapupEnabled, wrapupTime: d.wrapupTime,
@@ -54,6 +56,18 @@ export default function BriefSection() {
   function set(field, value) {
     setForm(f => ({ ...f, [field]: value }));
     setStatus(null);
+  }
+
+  async function reconcileDelivery(outcome, attemptId) {
+    setSaving(true);
+    try {
+      const r = await apiFetch('/api/digest/delivery/reconcile', { method: 'POST', body: JSON.stringify({ outcome, ...(attemptId ? { attemptId } : {}) }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Could not record the delivery');
+      setDelivery(d.delivery);
+      setStatus({ type: 'success', msg: 'Checked outcome saved. Nothing was sent.' });
+    } catch (error) { setStatus({ type: 'error', msg: error.message }); }
+    setSaving(false);
   }
 
   async function save() {
@@ -82,6 +96,25 @@ export default function BriefSection() {
         </div>
       ) : (
         <>
+          {delivery && <div style={rowStyle} role="status">
+            <span style={labelStyle}>Latest morning brief · {delivery.date}</span>
+            <span style={{ fontSize: 13, color: 'var(--muted)' }}>{
+              delivery.status === 'complete' ? (delivery.lateReceipt ? 'Delivery confirmed by a late Slack receipt' : 'Completed') : delivery.status === 'building' ? 'Preparing your brief' : delivery.status === 'sending' ? 'Sending to Slack' : delivery.status === 'not_delivered' ? 'Checked: not delivered. No automatic resend.' : delivery.error || 'Delivery could not be confirmed.'
+            }</span>
+            {delivery.status === 'unknown' && <p style={{ fontSize: 12, color: 'var(--muted)' }}>The original request may still finish later. Check Slack and wait for it to settle before marking an outcome or sending again.</p>}
+            {delivery.status === 'unknown' && <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              <button disabled={saving} onClick={() => reconcileDelivery('sent')}>I checked Slack: delivered</button>
+              <button disabled={saving} onClick={() => reconcileDelivery('not_sent')}>I checked Slack: not delivered</button>
+            </div>}
+          </div>}
+          {(delivery?.previousUnconfirmed ?? []).filter(item => item.status === 'unknown').map(item => <div key={item.id} style={rowStyle} role="status">
+            <span style={labelStyle}>Unconfirmed morning brief · {item.date}</span>
+            <p style={{ fontSize: 12, color: 'var(--muted)' }}>Check Slack before sending another brief for this date. This delivery was not retried automatically.</p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button disabled={saving} onClick={() => reconcileDelivery('sent', item.id)}>I checked Slack: delivered</button>
+              <button disabled={saving} onClick={() => reconcileDelivery('not_sent', item.id)}>I checked Slack: not delivered</button>
+            </div>
+          </div>)}
           <div style={rowStyle}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, color: 'var(--text)', cursor: 'pointer' }}>
               <input id="brief-enabled" type="checkbox" checked={form.enabled}

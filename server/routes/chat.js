@@ -11,6 +11,9 @@ import { chatLimiter } from '../middleware/rateLimiter.js';
 import { getUserCreds as defaultGetUserCreds, notionReady } from '../lib/creds.js';
 import { friendlyAiError } from '../lib/models.js';
 import { aiErrorStatus } from '../lib/aiFallback.js';
+import { createChatRequests, ChatRequestError } from '../lib/chatRequest.js';
+import { dbClaimChatRequest, dbGetChatRequest, dbCompleteChatRequest } from '../services/db.js';
+import { createIntentExecution } from '../lib/intentExecution.js';
 import {
   executeAction as defaultExecuteAction, preClassify, buildRoutingRules, AGENT_SCHEMA,
   ACTION_STATUS, TASK_ACTION_INTENTS, CALENDAR_ACTION_INTENTS,
@@ -22,12 +25,20 @@ export function createChatRouter({
   requireAuth = defaultRequireAuth, getUserCreds = defaultGetUserCreds,
   llm = defaultLlm, memory = defaultMemory, langchainAgent = defaultLangchainAgent,
   executeAction = defaultExecuteAction, executeAgentAction = defaultExecuteAgentAction,
+  chatRequests = createChatRequests({ claim: dbClaimChatRequest, get: dbGetChatRequest, complete: dbCompleteChatRequest }),
 } = {}) {
 const router = Router();
 
 router.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
   const { message, history = [] } = req.body;
-  if (!message?.trim()) return res.status(400).json({ error: 'message required' });
+  if (typeof message !== 'string' || !message.trim() || !Array.isArray(history)) return res.status(400).json({ error: 'message and history are invalid' });
+
+  let request;
+  try {
+    request = await chatRequests.begin(req.user.userId, req.body.requestId, { mode: 'classic', message, history });
+  } catch (error) {
+    return res.status(error instanceof ChatRequestError ? error.status : 503).json({ error: error instanceof ChatRequestError ? error.message : 'Chat request persistence unavailable', code: error.code });
+  }
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -37,6 +48,16 @@ router.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
   function send(obj) {
     if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
   }
+  if (request.replay) {
+    send(request.replay.event);
+    return res.end();
+  }
+  async function finish(event) {
+    // Persist before reporting completion, so a lost response can be replayed.
+    await request.complete({ event });
+    send(event);
+  }
+  const execution = createIntentExecution();
 
   try {
     const creds = await getUserCreds(req.user.userId);
@@ -80,7 +101,7 @@ router.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
       // so both chat engines honor the same confirmation requirement — P4/SEC-2.
       const settled = await Promise.allSettled(
         actions.map(async a => {
-          return executeAgentAction(a.intent, a.params, message, creds, req.user.userId);
+          return execution.run(a.intent, a.params, () => executeAgentAction(a.intent, a.params, message, creds, req.user.userId));
         })
       );
       settled.forEach((s, i) => {
@@ -119,11 +140,11 @@ router.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
       : '';
 
     if (results.length > 0 && failedResult) {
-      send({ type: 'done', reply: `I ran into an issue: ${failedResult.error ?? 'unknown error'}${pendingNote}`, intents, affectedPanels });
+      await finish({ type: 'done', reply: `I ran into an issue: ${failedResult.error ?? 'unknown error'}${pendingNote}`, intents, affectedPanels });
 
     } else if (results.length > 0 && !needsSummary) {
       const baseReply = queuedIntents.length === intents.length ? 'Got it.' : (classified.reply ?? 'Done.');
-      send({ type: 'done', reply: `${baseReply}${pendingNote}`, intents, affectedPanels });
+      await finish({ type: 'done', reply: `${baseReply}${pendingNote}`, intents, affectedPanels });
 
     } else {
       send({ type: 'status', text: needsSummary ? 'Summarizing…' : 'Thinking…' });
@@ -171,14 +192,23 @@ router.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
         send({ type: 'token', text: pendingNote });
         fullReply += pendingNote;
       }
-      send({ type: 'done', reply: fullReply, intents: intents.length ? intents : ['general_chat'], affectedPanels });
+      await finish({ type: 'done', reply: fullReply, intents: intents.length ? intents : ['general_chat'], affectedPanels });
     }
 
   } catch (err) {
     logger.error('routes/chat:172', '[chat]', err);
     // The stream has already answered 200 by now, so the error travels as an
     // event; make its text say what is wrong (e.g. a retired model).
-    send({ type: 'error', text: friendlyAiError(err) });
+    const interrupted = execution.hasEffects ? execution.interruptedReply() : null;
+    const event = interrupted
+      ? { type: 'done', reply: interrupted.reply, intents: interrupted.toolsUsed, affectedPanels: [] }
+      : { type: 'error', text: friendlyAiError(err) };
+    try { await request.complete({ event }); }
+    catch {
+      send({ type: 'error', code: 'REQUEST_OUTCOME_UNKNOWN', text: 'The outcome could not be recorded. Check Pending Actions and the connected service before making another request.' });
+      return;
+    }
+    send(event);
   } finally {
     if (!res.writableEnded) res.end();
   }
@@ -186,8 +216,11 @@ router.post('/api/chat', requireAuth, chatLimiter, async (req, res) => {
 
 router.post('/api/chat/agent', requireAuth, chatLimiter, async (req, res) => {
   const { message, history = [] } = req.body;
-  if (!message?.trim()) return res.status(400).json({ error: 'message required' });
+  if (typeof message !== 'string' || !message.trim() || !Array.isArray(history)) return res.status(400).json({ error: 'message and history are invalid' });
+  let request;
   try {
+    request = await chatRequests.begin(req.user.userId, req.body.requestId, { mode: 'agent', message, history });
+    if (request.replay) return res.status(request.replay.status).json(request.replay.body);
     const creds = await getUserCreds(req.user.userId);
     const connectedTools = [
       notionReady(creds)                && 'Notion (tasks & notes)',
@@ -198,25 +231,38 @@ router.post('/api/chat/agent', requireAuth, chatLimiter, async (req, res) => {
       creds.TRELLO_API_KEY   && 'Trello',
     ].filter(Boolean).join(', ');
 
-    const { reply, toolsUsed } = await langchainAgent.runAgent({
+    const { reply, toolsUsed, outcomes } = await langchainAgent.runAgent({
       message, history, creds, userId: req.user.userId,
       executeAction, connectedTools, memContext: await memory.buildContextSummary(req.user.userId),
     });
 
-    toolsUsed.forEach(intent => memory.logActivity(req.user.userId, intent, {}, 'success', null));
+    const executedIntents = outcomes ? outcomes.filter(op => op.status === 'completed').map(op => op.intent) : toolsUsed;
+    (outcomes ?? toolsUsed.map(intent => ({ intent, status: 'completed' }))).forEach(op =>
+      memory.logActivity(req.user.userId, op.intent, {}, op.status === 'completed' ? 'success' : op.status === 'pending' ? 'pending' : 'error', null));
     const affectedPanels = [
-      toolsUsed.some(i => TASK_ACTION_INTENTS.has(i))     && 'tasks',
-      toolsUsed.some(i => CALENDAR_ACTION_INTENTS.has(i)) && 'calendar',
-      toolsUsed.some(i => GITHUB_ACTION_INTENTS.has(i))   && 'github',
-      toolsUsed.some(i => EMAIL_ACTION_INTENTS.has(i))    && 'comms',
-      toolsUsed.some(i => DIGEST_ACTION_INTENTS.has(i))   && 'digest',
+      executedIntents.some(i => TASK_ACTION_INTENTS.has(i))     && 'tasks',
+      executedIntents.some(i => CALENDAR_ACTION_INTENTS.has(i)) && 'calendar',
+      executedIntents.some(i => GITHUB_ACTION_INTENTS.has(i))   && 'github',
+      executedIntents.some(i => EMAIL_ACTION_INTENTS.has(i))    && 'comms',
+      executedIntents.some(i => DIGEST_ACTION_INTENTS.has(i))   && 'digest',
     ].filter(Boolean);
 
-    res.json({ reply, intents: toolsUsed.length ? toolsUsed : ['general_chat'], affectedPanels });
+    const body = { reply, intents: toolsUsed.length ? toolsUsed : ['general_chat'], affectedPanels };
+    await request.complete({ status: 200, body });
+    res.json(body);
   } catch (err) {
     logger.error('routes/chat:211', '[chat/agent]', err);
     // 503 only when no AI provider could answer; everything else is a 500.
-    res.status(aiErrorStatus(err)).json({ error: err.message });
+    let status = err instanceof ChatRequestError ? err.status : aiErrorStatus(err);
+    let body = { error: err.message, ...(err.code ? { code: err.code } : {}) };
+    if (request && !request.replay) {
+      try { await request.complete({ status, body }); }
+      catch {
+        status = 409;
+        body = { code: 'REQUEST_OUTCOME_UNKNOWN', error: 'The outcome could not be recorded. Check Pending Actions and the connected service before making another request.' };
+      }
+    }
+    res.status(status).json(body);
   }
 });
 

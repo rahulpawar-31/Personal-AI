@@ -6,6 +6,8 @@ import SnoozeMenu from './SnoozeMenu.jsx';
 import WrapupCard from './WrapupCard.jsx';
 import { itemKeys, applySnoozes, returnLabel } from '../snooze.js';
 import { needsYouState } from '../dashboardState.js';
+import { reportSourceState } from '../reportSources.js';
+import ReportSources from './ReportSources.jsx';
 
 const KIND = {
   mail: { bg: 'var(--tag-info-bg)',   fg: 'var(--tag-info-fg)',   label: 'mail' },
@@ -61,9 +63,11 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
   const [digestStatus, setDigestStatus] = useState('loading');
   const [runFailed, setRunFailed] = useState(false);
   const [running, setRunning] = useState(false);
+  const [panelRefresh, setPanelRefresh] = useState(0);
   const [events,  setEvents]  = useState([]);
   const [tasks,   setTasks]   = useState([]);
   const [prs,     setPrs]     = useState([]);
+  const [liveSources, setLiveSources] = useState({ calendar: 'loading', tasks: 'loading', github: 'loading' });
   const [filter,  setFilter]  = useState('all');
   const [ask,     setAsk]     = useState('');
 
@@ -96,34 +100,51 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
   useEffect(() => { loadLatestDigest(); }, [refreshKey]);
 
   useEffect(() => {
-    if (!connected) { setEvents([]); return; }
+    let alive = true;
+    if (!connected) { setEvents([]); setLiveSources(s => ({ ...s, calendar: 'not_connected' })); return; }
+    setLiveSources(s => ({ ...s, calendar: 'loading' }));
     apiFetch('/api/calendar')
-      .then(r => (r.ok ? r.json() : []))
-      .then(list => { setEvents(Array.isArray(list) ? list : []); return undefined; })
-      .catch(() => {});
-  }, [connected, refreshKey]);
-
-  useEffect(() => {
-    apiFetch('/api/tasks')
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => {
-        if (!d) return undefined;
-        setTasks([
-          ...(d.todoist ?? []).map(t => ({ ...t, source: 'todoist' })),
-          ...(d.notion ?? []).map(t => ({ ...t, source: 'notion' })),
-        ]);
-        return undefined;
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('Calendar unavailable')))
+      .then(list => {
+        if (!Array.isArray(list)) throw new Error('Invalid calendar response');
+        if (alive) { setEvents(list); setLiveSources(s => ({ ...s, calendar: 'ready' })); }
       })
-      .catch(() => {});
-  }, [refreshKey]);
+      .catch(() => { if (alive) setLiveSources(s => ({ ...s, calendar: 'error' })); });
+    return () => { alive = false; };
+  }, [connected, refreshKey, panelRefresh]);
 
   useEffect(() => {
-    if (!health.github) { setPrs([]); return; }
+    let alive = true;
+    if (!health.todoist && !health.notion) { setTasks([]); setLiveSources(s => ({ ...s, tasks: 'not_connected' })); return; }
+    setLiveSources(s => ({ ...s, tasks: 'loading' }));
+    apiFetch('/api/tasks')
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('Tasks unavailable')))
+      .then(d => {
+        if (!d || !Array.isArray(d.todoist) || !Array.isArray(d.notion)) throw new Error('Invalid tasks response');
+        if (!alive) return;
+        setTasks([
+          ...d.todoist.map(t => ({ ...t, source: 'todoist' })),
+          ...d.notion.map(t => ({ ...t, source: 'notion' })),
+        ]);
+        setLiveSources(s => ({ ...s, tasks: Object.keys(d.errors ?? {}).length ? 'partial' : 'ready' }));
+      })
+      .catch(() => { if (alive) setLiveSources(s => ({ ...s, tasks: 'error' })); });
+    return () => { alive = false; };
+  }, [refreshKey, panelRefresh, health.todoist, health.notion]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!health.github) { setPrs([]); setLiveSources(s => ({ ...s, github: 'not_connected' })); return; }
+    setLiveSources(s => ({ ...s, github: 'loading' }));
     apiFetch('/api/prs')
-      .then(r => (r.ok ? r.json() : []))
-      .then(list => { setPrs(Array.isArray(list) ? list : []); return undefined; })
-      .catch(() => {});
-  }, [health.github, refreshKey]);
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('GitHub unavailable')))
+      .then(list => {
+        if (!Array.isArray(list)) throw new Error('Invalid PR response');
+        if (alive) { setPrs(list); setLiveSources(s => ({ ...s, github: 'ready' })); }
+      })
+      .catch(() => { if (alive) setLiveSources(s => ({ ...s, github: 'error' })); });
+    return () => { alive = false; };
+  }, [health.github, refreshKey, panelRefresh]);
 
   useEffect(() => {
     apiFetch('/api/snoozes')
@@ -166,7 +187,7 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
     try {
       const r = await apiFetch('/api/digest/run', { method: 'POST' });
       const d = await r.json();
-      if (r.ok) { setDigest(d); setDigestStatus('ready'); }
+      if (r.ok) { setDigest(d); setDigestStatus('ready'); setPanelRefresh(n => n + 1); }
       else { setRunFailed(true); toast(d.error || 'Could not run the digest', 'error'); }
     } catch (e) {
       setRunFailed(true);
@@ -211,9 +232,11 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
   const shown = visibleQueue.filter(q => filter === 'all' || q.kind === filter);
 
   const name = userName ? userName.charAt(0).toUpperCase() + userName.slice(1) : '';
-  const nextMeeting = nextEvent ? ` Your next meeting is at ${clock(nextEvent.start)}.` : '';
+  const sourceState = reportSourceState(digest, now.getTime());
+  const liveIncomplete = Object.values(liveSources).some(status => !['ready', 'not_connected'].includes(status));
+  const nextMeeting = nextEvent && liveSources.calendar === 'ready' ? ` Your next meeting is at ${clock(nextEvent.start)}.` : '';
   // What the queue may claim depends on what has actually been checked (#426).
-  const state = needsYouState({ workConnected, digestStatus, running, runFailed, queueLength: visibleQueue.length });
+  const state = needsYouState({ workConnected, digestStatus, running, runFailed, queueLength: visibleQueue.length, coverageStatus: liveIncomplete ? 'partial' : sourceState.kind });
   const summary = `${state.summary}${nextMeeting}`;
 
   // Retry repeats whatever failed: the scan, or loading the latest digest.
@@ -306,11 +329,15 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
             </section>
           )}
 
-          {!nextEvent && connected && (
+          {!nextEvent && connected && liveSources.calendar === 'ready' && (
             <section aria-label="Up next" style={{ ...card, padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div className="t-eyebrow">Up next</div>
-              <div style={{ fontSize: 20, fontWeight: 600 }}>Nothing else on your calendar today.</div>
+              <div style={{ fontSize: 20, fontWeight: 600 }}>No more events today among the next 10 calendar results.</div>
             </section>
+          )}
+
+          {connected && liveSources.calendar !== 'ready' && (
+            <p role="status" style={{ color: 'var(--warning)', margin: 0 }}>{liveSources.calendar === 'loading' ? 'Checking your calendar…' : 'Calendar could not be refreshed. Any meetings shown are from an earlier check.'}</p>
           )}
 
           {/* Needs you */}
@@ -326,6 +353,8 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
                 })}
               </div>
             </div>
+            {digest && <ReportSources report={digest} now={now.getTime()} />}
+            {liveIncomplete && <p role="status" style={{ margin: 0, fontSize: 13.5, color: 'var(--warning)' }}>Some dashboard sources are still loading or could not be refreshed. Available items remain visible.</p>}
             {running && <LoadingState label="Running 4 sub-agents in parallel…" />}
             {!running && shown.length === 0 && (
               <div style={{ padding: '18px 0 6px', borderTop: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
@@ -377,7 +406,9 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 24 }}>
             <section aria-label="Tasks" style={{ ...card, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 10 }}>
               <h2 style={{ fontSize: 17, fontWeight: 600, marginBottom: 4 }}>Tasks</h2>
-              {openTasks.length === 0 && <p style={{ fontSize: 14, color: 'var(--muted)' }}>No open tasks.</p>}
+              {liveSources.tasks !== 'ready' && liveSources.tasks !== 'not_connected' && <p role="status" style={{ fontSize: 14, color: 'var(--warning)' }}>{liveSources.tasks === 'loading' ? 'Checking tasks…' : 'Tasks could not be fully refreshed. Available items remain visible.'}</p>}
+              {liveSources.tasks === 'not_connected' && <p style={{ fontSize: 14, color: 'var(--muted)' }}>No task service is connected.</p>}
+              {liveSources.tasks === 'ready' && openTasks.length === 0 && <p style={{ fontSize: 14, color: 'var(--muted)' }}>No open tasks in the results checked.</p>}
               {tasks.slice(0, 4).map(t => (
                 <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 44 }}>
                   <button
@@ -394,7 +425,8 @@ export default function DigestPanel({ refreshKey, onGoToSettings, onNavigate, on
             <section aria-label="Code" style={{ ...card, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
               <h2 style={{ fontSize: 17, fontWeight: 600 }}>Code</h2>
               {!health.github && <p style={{ fontSize: 14, color: 'var(--muted)' }}>GitHub is not connected.</p>}
-              {health.github && prs.length === 0 && <p style={{ fontSize: 14, color: 'var(--muted)' }}>No open pull requests.</p>}
+              {health.github && liveSources.github !== 'ready' && <p role="status" style={{ fontSize: 14, color: 'var(--warning)' }}>{liveSources.github === 'loading' ? 'Checking pull requests…' : 'Pull requests could not be refreshed. Any items shown are from an earlier check.'}</p>}
+              {health.github && liveSources.github === 'ready' && prs.length === 0 && <p style={{ fontSize: 14, color: 'var(--muted)' }}>No open pull requests in the selected repository.</p>}
               {prs.slice(0, 3).map(p => (
                 <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--muted)' }}>{p.branch ?? `#${p.id}`}</span>
