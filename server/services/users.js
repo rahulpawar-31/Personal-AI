@@ -181,7 +181,7 @@ export async function setRefreshCookie(res, user, rotated = null) {
 
 // Clear the refresh cookie on logout.
 export function clearRefreshCookie(res) {
-  res.clearCookie('refresh_token', { httpOnly: true, sameSite: 'lax', path: '/api/auth/refresh' });
+  res.clearCookie('refresh_token', { httpOnly: true, sameSite: 'lax', secure: isHttps(), path: '/api/auth/refresh' });
 }
 
 export async function getUserById(id) {
