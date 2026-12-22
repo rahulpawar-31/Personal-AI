@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reportSourceState, sourceStatusLabel, REPORT_FRESH_FOR_MS } from '../src/reportSources.js';
+import { reportSourceState, sourceStatusLabel, clearsScanFailure, REPORT_FRESH_FOR_MS } from '../src/reportSources.js';
 import { needsYouState } from '../src/dashboardState.js';
 
 const NOW = Date.parse('2026-12-03T09:00:00Z');
@@ -42,4 +42,25 @@ test('partial dashboard fetches keep existing items visible without claiming a c
   assert.equal(partial.action.id, 'run');
   assert.equal(needsYouState({ digestStatus: 'ready', coverageStatus: 'partial', queueLength: 2 }).kind, 'items');
   assert.match(needsYouState({ digestStatus: 'ready', coverageStatus: 'complete' }).summary, /sources checked/);
+});
+
+test('a source connected after the report is not checked, and the report is not clear', () => {
+  const added = { label: 'GitHub stale PRs', status: 'not_checked', fetchedAt: null };
+  assert.equal(sourceStatusLabel(added, NOW), 'Not checked');
+  const state = reportSourceState({ sources: { todoist: good, github: added } }, NOW);
+  assert.equal(state.kind, 'partial');
+  assert.equal(state.complete, false);
+  assert.equal(state.message, 'Incomplete report: Connected since this report and not checked yet: GitHub stale PRs.');
+  const both = reportSourceState({ sources: { gmail: { label: 'Gmail', status: 'error' }, github: added } }, NOW);
+  assert.equal(both.kind, 'unavailable');
+  assert.match(both.message, /Gmail could not be checked.*not checked yet: GitHub stale PRs/);
+});
+
+test('only a newer digest, loaded with no failure in between, clears a failed scan', () => {
+  const load = { shownAt: 'monday', loadedAt: 'tuesday', failedDuringLoad: false };
+  assert.equal(clearsScanFailure(load), true);
+  assert.equal(clearsScanFailure({ ...load, loadedAt: 'monday' }), false);
+  assert.equal(clearsScanFailure({ ...load, failedDuringLoad: true }), false);
+  // Nothing was on screen to compare with, so nothing shows the failure is over.
+  assert.equal(clearsScanFailure({ ...load, shownAt: null }), false);
 });
