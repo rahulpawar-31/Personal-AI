@@ -7,8 +7,25 @@ function getClient(creds = {}) {
 }
 
 // Fall back to notes DB if tasks DB isn't set — user may use one DB for everything
-function tasksDb(creds = {}) { return creds.NOTION_TASKS_DB_ID ?? creds.NOTION_NOTES_DB_ID; }
-function notesDb(creds = {}) { return creds.NOTION_NOTES_DB_ID ?? creds.NOTION_TASKS_DB_ID; }
+function tasksDb(creds = {}) {
+  return creds.NOTION_TASKS_DB_ID ?? creds.NOTION_NOTES_DB_ID;
+}
+function notesDb(creds = {}) {
+  return creds.NOTION_NOTES_DB_ID ?? creds.NOTION_TASKS_DB_ID;
+}
+
+// Notion queries and creates rows in a database's data source, not in the
+// database itself. Settings store database IDs, so look the data source up each
+// time. A database with several is refused: picking one could read or write the
+// wrong table.
+async function dataSourceId(notion, databaseId) {
+  const database = await notion.databases.retrieve({ database_id: databaseId });
+  const sources = database.data_sources ?? [];
+  if (sources.length !== 1) {
+    throw new Error(`Notion database has ${sources.length} data sources; Dayhand needs a database with exactly one`);
+  }
+  return sources[0].id;
+}
 
 // ─── Tasks ────────────────────────────────────────────────────────────────────
 
@@ -17,9 +34,9 @@ export async function getTasks(creds = {}, { throwOnError = false } = {}) {
   const notion = getClient(creds);
   const TASKS_DB = tasksDb(creds);
 
-  async function query(withFilter) {
-    return notion.databases.query({
-      database_id: TASKS_DB,
+  async function query(sourceId, withFilter) {
+    return notion.dataSources.query({
+      data_source_id: sourceId,
       ...(withFilter && {
         filter: { property: 'Status', select: { does_not_equal: 'Done' } },
       }),
@@ -29,21 +46,22 @@ export async function getTasks(creds = {}, { throwOnError = false } = {}) {
   }
 
   try {
+    const sourceId = await dataSourceId(notion, TASKS_DB);
     let res;
     try {
-      res = await query(true);
+      res = await query(sourceId, true);
     } catch (filterErr) {
       if (filterErr.code === 'validation_error') {
-        res = await query(false);
+        res = await query(sourceId, false);
       } else {
         throw filterErr;
       }
     }
-    return res.results.map(page => ({
-      id:     page.id,
-      title:  page.properties.Name?.title?.[0]?.plain_text ?? 'Untitled',
+    return res.results.map((page) => ({
+      id: page.id,
+      title: page.properties.Name?.title?.[0]?.plain_text ?? 'Untitled',
       status: page.properties.Status?.select?.name ?? 'Not started',
-      url:    page.url,
+      url: page.url,
       source: 'notion',
     }));
   } catch (err) {
@@ -60,8 +78,9 @@ export async function getTasks(creds = {}, { throwOnError = false } = {}) {
 // not a select (or another query problem) is surfaced when throwOnError is enabled.
 export async function getCompletedSince(creds = {}, sinceISO, { throwOnError = false } = {}) {
   try {
-    const res = await getClient(creds).databases.query({
-      database_id: tasksDb(creds),
+    const notion = getClient(creds);
+    const res = await notion.dataSources.query({
+      data_source_id: await dataSourceId(notion, tasksDb(creds)),
       filter: {
         and: [
           { property: 'Status', select: { equals: 'Done' } },
@@ -71,12 +90,12 @@ export async function getCompletedSince(creds = {}, sinceISO, { throwOnError = f
       sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }],
       page_size: 50,
     });
-    return res.results.map(page => ({
-      id:          page.id,
-      title:       page.properties.Name?.title?.[0]?.plain_text ?? 'Untitled',
-      status:      'Done',
-      url:         page.url,
-      source:      'notion',
+    return res.results.map((page) => ({
+      id: page.id,
+      title: page.properties.Name?.title?.[0]?.plain_text ?? 'Untitled',
+      status: 'Done',
+      url: page.url,
+      source: 'notion',
       completedAt: page.last_edited_time ?? null,
     }));
   } catch (err) {
@@ -90,9 +109,9 @@ export async function createTask(title, status = 'Not started', creds = {}) {
   const notion = getClient(creds);
   try {
     const page = await notion.pages.create({
-      parent: { database_id: tasksDb(creds) },
+      parent: { type: 'data_source_id', data_source_id: await dataSourceId(notion, tasksDb(creds)) },
       properties: {
-        Name:   { title: [{ text: { content: title } }] },
+        Name: { title: [{ text: { content: title } }] },
         Status: { select: { name: status } },
       },
     });
@@ -123,16 +142,16 @@ export async function updateTaskStatus(pageId, status, creds = {}) {
 export async function getNotes(creds = {}) {
   const notion = getClient(creds);
   try {
-    const res = await notion.databases.query({
-      database_id: notesDb(creds),
+    const res = await notion.dataSources.query({
+      data_source_id: await dataSourceId(notion, notesDb(creds)),
       sorts: [{ timestamp: 'created_time', direction: 'descending' }],
       page_size: 10,
     });
 
-    return res.results.map(page => ({
-      id:    page.id,
+    return res.results.map((page) => ({
+      id: page.id,
       title: page.properties.Name?.title?.[0]?.plain_text ?? 'Untitled',
-      url:   page.url,
+      url: page.url,
     }));
   } catch (err) {
     const hint = err.code === 'unauthorized' ? ' (check NOTION_API_KEY)' : '';
@@ -145,13 +164,11 @@ export async function createNote(title, body = '', creds = {}) {
   const notion = getClient(creds);
   try {
     const page = await notion.pages.create({
-      parent: { database_id: notesDb(creds) },
+      parent: { type: 'data_source_id', data_source_id: await dataSourceId(notion, notesDb(creds)) },
       properties: {
         Name: { title: [{ text: { content: title } }] },
       },
-      children: body
-        ? [{ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ text: { content: body } }] } }]
-        : [],
+      children: body ? [{ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ text: { content: body } }] } }] : [],
     });
     return { id: page.id, title, url: page.url };
   } catch (err) {
@@ -165,7 +182,7 @@ export async function updateTask(pageId, patches = {}, creds = {}) {
   const notion = getClient(creds);
   try {
     const properties = {};
-    if (patches.title)  properties.Name   = { title: [{ text: { content: patches.title } }] };
+    if (patches.title) properties.Name = { title: [{ text: { content: patches.title } }] };
     if (patches.status) properties.Status = { select: { name: patches.status } };
     await notion.pages.update({ page_id: pageId, properties });
     return { id: pageId, ...patches };
@@ -189,43 +206,57 @@ export async function deleteTask(pageId, creds = {}) {
 // ─── Markdown export ─────────────────────────────────────────────────────────
 
 function richTextToMd(richText = []) {
-  return richText.map(t => {
-    let s = t.plain_text ?? '';
-    if (t.annotations?.bold)          s = `**${s}**`;
-    if (t.annotations?.italic)        s = `*${s}*`;
-    if (t.annotations?.code)          s = `\`${s}\``;
-    if (t.annotations?.strikethrough) s = `~~${s}~~`;
-    if (t.href)                        s = `[${s}](${t.href})`;
-    return s;
-  }).join('');
+  return richText
+    .map((t) => {
+      let s = t.plain_text ?? '';
+      if (t.annotations?.bold) s = `**${s}**`;
+      if (t.annotations?.italic) s = `*${s}*`;
+      if (t.annotations?.code) s = `\`${s}\``;
+      if (t.annotations?.strikethrough) s = `~~${s}~~`;
+      if (t.href) s = `[${s}](${t.href})`;
+      return s;
+    })
+    .join('');
 }
 
 function blockToMd(block, counters = {}) {
   const { type } = block;
-  const b        = block[type] ?? {};
+  const b = block[type] ?? {};
   const text = richTextToMd(b.rich_text ?? []);
 
   switch (type) {
-    case 'heading_1':         return `# ${text}`;
-    case 'heading_2':         return `## ${text}`;
-    case 'heading_3':         return `### ${text}`;
-    case 'paragraph':         return text || '';
-    case 'bulleted_list_item':return `- ${text}`;
-    case 'numbered_list_item':{
+    case 'heading_1':
+      return `# ${text}`;
+    case 'heading_2':
+      return `## ${text}`;
+    case 'heading_3':
+      return `### ${text}`;
+    case 'paragraph':
+      return text || '';
+    case 'bulleted_list_item':
+      return `- ${text}`;
+    case 'numbered_list_item': {
       counters[type] = (counters[type] ?? 0) + 1;
       return `${counters[type]}. ${text}`;
     }
-    case 'to_do':             return `- [${b.checked ? 'x' : ' '}] ${text}`;
-    case 'quote':             return `> ${text}`;
-    case 'code':              return `\`\`\`${b.language ?? ''}\n${text}\n\`\`\``;
-    case 'divider':           return '---';
-    case 'callout':           return `> **${richTextToMd([])}** ${text}`;
-    case 'toggle':            return `- ${text}`;
+    case 'to_do':
+      return `- [${b.checked ? 'x' : ' '}] ${text}`;
+    case 'quote':
+      return `> ${text}`;
+    case 'code':
+      return `\`\`\`${b.language ?? ''}\n${text}\n\`\`\``;
+    case 'divider':
+      return '---';
+    case 'callout':
+      return `> **${richTextToMd([])}** ${text}`;
+    case 'toggle':
+      return `- ${text}`;
     case 'image': {
       const url = b.type === 'external' ? b.external?.url : b.file?.url;
       return url ? `![image](${url})` : '';
     }
-    default: return text || '';
+    default:
+      return text || '';
   }
 }
 
@@ -252,19 +283,28 @@ export async function exportNotesAsMarkdown(creds = {}) {
 
   // Each note's export is independent (own page, own blocks) — run
   // concurrently. Promise.all preserves result order to match `notes`.
-  const files = await Promise.all(notes.map(async note => {
-    try {
-      const blocks  = await getPageBlocks(note.id, n);
-      const counters = {};
-      const body    = blocks.map(b => blockToMd(b, counters)).filter(Boolean).join('\n\n');
-      const md      = `# ${note.title}\n\n> Source: ${note.url}\n\n${body}`;
-      const slug    = note.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 60) || note.id;
-      return { name: `${slug}.md`, content: md };
-    } catch (err) {
-      logger.error('services/notion:263', `[notion] export failed for "${note.title}":`, err);
-      return { name: `${note.id}.md`, content: `# ${note.title}\n\n*Export failed: ${err.message}*` };
-    }
-  }));
+  const files = await Promise.all(
+    notes.map(async (note) => {
+      try {
+        const blocks = await getPageBlocks(note.id, n);
+        const counters = {};
+        const body = blocks
+          .map((b) => blockToMd(b, counters))
+          .filter(Boolean)
+          .join('\n\n');
+        const md = `# ${note.title}\n\n> Source: ${note.url}\n\n${body}`;
+        const slug =
+          note.title
+            .replace(/[^a-z0-9]+/gi, '-')
+            .toLowerCase()
+            .slice(0, 60) || note.id;
+        return { name: `${slug}.md`, content: md };
+      } catch (err) {
+        logger.error('services/notion:263', `[notion] export failed for "${note.title}":`, err);
+        return { name: `${note.id}.md`, content: `# ${note.title}\n\n*Export failed: ${err.message}*` };
+      }
+    })
+  );
   return files;
 }
 
