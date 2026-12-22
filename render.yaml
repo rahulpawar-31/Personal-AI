@@ -7,6 +7,9 @@ services:
     buildCommand: npm install && npm install --prefix server && npm install --prefix client && npm run build
     startCommand: npm start
     healthCheckPath: /api/ready
+    # Deploy a commit only after its CI checks pass. An existing service that
+    # Blueprint does not manage needs the same choice in the dashboard.
+    autoDeployTrigger: checksPass
     envVars:
       - key: NODE_ENV
         value: production
