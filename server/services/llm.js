@@ -1,10 +1,10 @@
 import { tracingCallbacks } from './tracing.js';
 // server/services/llm.js
 // LangChain-powered LLM router.
-//   Gemini (large context)  → @langchain/google-genai
-//   Groq   (fast triage)    → @langchain/groq
+//   Groq (open-weight gpt-oss, tried first) → @langchain/groq
+//   Gemini (backup)                          → @langchain/google-genai
 // Model names come from lib/models.js (and its environment overrides) so a
-// provider retiring a model is a one-line change. Provider selection is task-based.
+// provider retiring a model is a one-line change.
 // Failover between providers is lib/aiFallback.js, the same one the chat agent
 // uses: every call has a time limit, and a provider that times out, errors or
 // returns an empty reply is skipped in favour of the next (#417). Public function
@@ -18,28 +18,21 @@ import crypto from 'node:crypto';
 import { modelId } from '../lib/models.js';
 import { runWithFallback, streamWithFallback, timeoutsFromEnv, emptyReplyError } from '../lib/aiFallback.js';
 
-// Task type → preferred provider (the other becomes the fallback)
-const TASK_ROUTING = {
-  digest:    'gemini',
-  brief:     'gemini',
-  content:   'gemini',
-  changelog: 'gemini',
-  readme:    'gemini',
-  research:  'gemini',
-  data:      'gemini',
-  chat:      'groq',
-  triage:    'groq',
-  classify:  'groq',
-  blocker:   'gemini',
-  intent:    'groq',
-  alert:     'groq',
-};
+// Every task tries Groq first, because Gemini has repeatedly spent the whole time
+// limit without answering (#415). Operators can set LLM_PRIMARY_PROVIDER=gemini to
+// put Gemini first again for every task except these short ones, which were
+// already Groq-first.
+const ALWAYS_GROQ_FIRST = new Set(['chat', 'triage', 'classify', 'intent', 'alert']);
+
+function preferredProvider(taskType) {
+  return process.env.LLM_PRIMARY_PROVIDER === 'gemini' && !ALWAYS_GROQ_FIRST.has(taskType) ? 'gemini' : 'groq';
+}
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 export function resolveKey(provider, apiKeys = {}) {
   if (provider === 'gemini') return apiKeys.GEMINI_API_KEY || process.env.GEMINI_API_KEY || null;
-  if (provider === 'groq')   return apiKeys.GROQ_API_KEY   || process.env.GROQ_API_KEY   || null;
+  if (provider === 'groq') return apiKeys.GROQ_API_KEY || process.env.GROQ_API_KEY || null;
   return null;
 }
 
@@ -52,35 +45,55 @@ function modelName(provider) {
   return provider === 'gemini' ? modelId('gemini') : modelId('groqFast');
 }
 
-function buildModel(provider, apiKey, maxTokens, streaming) {
+// gpt-oss spends part of its output allowance on reasoning. At the default effort a
+// LinkedIn draft used all 2000 tokens that way and came back empty, so the longer
+// writing calls ask for low effort and get extra room for it. The short Groq-first
+// tasks keep their earlier settings.
+const REASONING_HEADROOM = 1000;
+
+function groqLimits(taskType, model, maxTokens) {
+  if (ALWAYS_GROQ_FIRST.has(taskType) || !model.startsWith('openai/gpt-oss')) return { maxTokens };
+  return { maxTokens: maxTokens + REASONING_HEADROOM, reasoningEffort: 'low' };
+}
+
+function buildModel(provider, apiKey, taskType, maxTokens, streaming) {
   if (provider === 'gemini') {
     return new ChatGoogleGenerativeAI({
-      model: modelName(provider), apiKey, maxOutputTokens: maxTokens, streaming, maxRetries: MODEL_MAX_RETRIES,
+      model: modelName(provider),
+      apiKey,
+      maxOutputTokens: maxTokens,
+      streaming,
+      maxRetries: MODEL_MAX_RETRIES,
     });
   }
+  const model = modelName(provider);
   return new ChatGroq({
-    model: modelName(provider), apiKey, maxTokens, streaming, maxRetries: MODEL_MAX_RETRIES,
+    model,
+    apiKey,
+    ...groqLimits(taskType, model, maxTokens),
+    streaming,
+    maxRetries: MODEL_MAX_RETRIES,
   });
 }
 
 // Which key a call uses, without keeping the key itself: a short fingerprint, so
 // one key going quiet does not demote a different key for the same provider.
-const fingerprint = key => crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 8);
+const fingerprint = (key) => crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 8);
 
 // The providers to try for a task, in order: the preferred one first, the other
 // after it. Skips any provider without a key. Throws MISSING_API_KEY if none.
 function buildCandidates(taskType, { maxTokens, apiKeys, streaming = false }) {
-  const provider = TASK_ROUTING[taskType] ?? 'gemini';
-  const order    = [provider, ...['gemini', 'groq'].filter(p => p !== provider)];
+  const provider = preferredProvider(taskType);
+  const order = [provider, ...['gemini', 'groq'].filter((p) => p !== provider)];
 
   const candidates = order
-    .map(p => ({ p, key: resolveKey(p, apiKeys) }))
-    .filter(x => x.key)
+    .map((p) => ({ p, key: resolveKey(p, apiKeys) }))
+    .filter((x) => x.key)
     .map(({ p, key }) => ({
       provider: p,
       model: modelName(p),
       healthKey: `llm:${p}:${modelName(p)}:${fingerprint(key)}`,
-      make: () => buildModel(p, key, maxTokens, streaming),
+      make: () => buildModel(p, key, taskType, maxTokens, streaming),
     }));
 
   if (!candidates.length) {
@@ -89,13 +102,13 @@ function buildCandidates(taskType, { maxTokens, apiKeys, streaming = false }) {
     throw err;
   }
 
-  console.log(`[llm] ${taskType} → ${candidates.map(c => c.provider).join(' → ')}`);
+  console.log(`[llm] ${taskType} → ${candidates.map((c) => c.provider).join(' → ')}`);
   return candidates;
 }
 
 // Convert our { role, content } messages into LangChain message instances.
 function toLC(messages) {
-  return messages.map(m => {
+  return messages.map((m) => {
     if (m.role === 'system') return new SystemMessage(m.content);
     if (m.role === 'assistant' || m.role === 'ai') return new AIMessage(m.content);
     return new HumanMessage(m.content);
@@ -109,10 +122,7 @@ function textOf(content) {
 // No text at all: nothing, an empty or blank string, or an empty parts list. Judged on
 // what the model sent, not on its stringified form, so a model that really answers
 // with the text "[]" (a valid empty JSON list) is not mistaken for an empty reply.
-const isEmptyReply = content =>
-  content == null
-  || (typeof content === 'string' && !content.trim())
-  || (Array.isArray(content) && content.length === 0);
+const isEmptyReply = (content) => content == null || (typeof content === 'string' && !content.trim()) || (Array.isArray(content) && content.length === 0);
 
 function parseJSON(raw, provider = 'llm') {
   try {
@@ -125,12 +135,7 @@ function parseJSON(raw, provider = 'llm') {
 // ─── Public API (unchanged signatures) ───────────────────────────────────────
 
 export async function call(messages, options = {}) {
-  const {
-    taskType  = 'chat',
-    json      = false,
-    maxTokens = 500,
-    apiKeys   = {},
-  } = options;
+  const { taskType = 'chat', json = false, maxTokens = 500, apiKeys = {} } = options;
 
   // options.candidates / options.fallback replace the real providers and the time
   // limits; they exist so tests can use fake models and short timeouts.
@@ -139,12 +144,16 @@ export async function call(messages, options = {}) {
 
   // A reply that is empty, or (for json) not parseable, is a failed attempt like any
   // other, so the next provider gets a go instead of the caller getting nothing.
-  return runWithFallback(candidates, async (model, _candidate, { signal } = {}) => {
-    const res = await model.invoke(lcMessages, { callbacks: tracingCallbacks, runName: `llm:${taskType}`, tags: ['devos', taskType], signal });
-    if (isEmptyReply(res?.content)) throw emptyReplyError();
-    const out = textOf(res.content);
-    return json ? parseJSON(out, taskType) : out;
-  }, { ...timeoutsFromEnv(process.env, 'LLM'), label: 'llm', ...options.fallback });
+  return runWithFallback(
+    candidates,
+    async (model, _candidate, { signal } = {}) => {
+      const res = await model.invoke(lcMessages, { callbacks: tracingCallbacks, runName: `llm:${taskType}`, tags: ['devos', taskType], signal });
+      if (isEmptyReply(res?.content)) throw emptyReplyError();
+      const out = textOf(res.content);
+      return json ? parseJSON(out, taskType) : out;
+    },
+    { ...timeoutsFromEnv(process.env, 'LLM'), label: 'llm', ...options.fallback }
+  );
 }
 
 // Backwards-compatible simple chat helper
@@ -152,7 +161,7 @@ export async function chat(userMessage, systemPrompt = 'You are a helpful person
   return call(
     [
       { role: 'system', content: systemPrompt },
-      { role: 'user',   content: userMessage  },
+      { role: 'user', content: userMessage },
     ],
     { taskType: 'chat' }
   );
@@ -185,7 +194,7 @@ export async function classify(text, schema, apiKeys = {}) {
   return call(
     [
       { role: 'system', content: `JSON only. Omit null/empty params.\n${INTENT_GUIDE}\nSchema:\n${schema}` },
-      { role: 'user',   content: text },
+      { role: 'user', content: text },
     ],
     { taskType: 'classify', json: true, maxTokens: 800, apiKeys }
   );
