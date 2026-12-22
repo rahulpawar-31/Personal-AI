@@ -1,13 +1,13 @@
 import { logger } from './secureLogger.js';
-import llm      from '../services/llm.js';
-import notion   from '../services/notion.js';
-import gmail    from '../services/gmail.js';
+import llm from '../services/llm.js';
+import notion from '../services/notion.js';
+import gmail from '../services/gmail.js';
 import calendar from '../services/calendar.js';
-import github   from '../services/github.js';
-import trello   from '../services/trello.js';
-import content  from '../services/content.js';
-import todoist  from '../services/todoist.js';
-import memory   from '../services/memory.js';
+import github, { REPO_NOT_RESOLVED } from '../services/github.js';
+import trello from '../services/trello.js';
+import content from '../services/content.js';
+import todoist from '../services/todoist.js';
+import memory from '../services/memory.js';
 import { runDigest, getLatestDigest } from './digest.js';
 import { notionReady } from './creds.js';
 import { resolveTimezone } from './briefSchedule.js';
@@ -16,12 +16,32 @@ import { zonedInstant, parseInZone, localDate, addDays, weekdayOf } from './zone
 
 // ─── Intent sets ─────────────────────────────────────────────────────────────
 
-export const TASK_ACTION_INTENTS     = new Set(['add_task', 'update_task', 'delete_task', 'get_tasks']);
+export const TASK_ACTION_INTENTS = new Set(['add_task', 'update_task', 'delete_task', 'get_tasks']);
 export const CALENDAR_ACTION_INTENTS = new Set(['create_event', 'update_event', 'delete_event', 'get_calendar', 'scan_conflicts', 'block_focus_time']);
-export const GITHUB_ACTION_INTENTS   = new Set(['create_issue', 'delete_issue', 'close_issue', 'reopen_issue', 'update_issue', 'comment_issue', 'close_pr', 'get_issues', 'get_prs']);
-export const EMAIL_ACTION_INTENTS    = new Set(['draft_email', 'send_email', 'get_emails', 'get_emails_range', 'archive_email']);
-export const DIGEST_ACTION_INTENTS   = new Set(['run_digest', 'get_digest']);
-export const QUERY_INTENTS_SET       = new Set(['get_tasks','get_emails','get_emails_range','get_calendar','get_notes','get_prs','get_trello','get_digest','get_issues']);
+export const GITHUB_ACTION_INTENTS = new Set([
+  'create_issue',
+  'delete_issue',
+  'close_issue',
+  'reopen_issue',
+  'update_issue',
+  'comment_issue',
+  'close_pr',
+  'get_issues',
+  'get_prs',
+]);
+export const EMAIL_ACTION_INTENTS = new Set(['draft_email', 'send_email', 'get_emails', 'get_emails_range', 'archive_email']);
+export const DIGEST_ACTION_INTENTS = new Set(['run_digest', 'get_digest']);
+export const QUERY_INTENTS_SET = new Set([
+  'get_tasks',
+  'get_emails',
+  'get_emails_range',
+  'get_calendar',
+  'get_notes',
+  'get_prs',
+  'get_trello',
+  'get_digest',
+  'get_issues',
+]);
 
 // Write-capable intents that are destructive or externally visible (send,
 // cancel, delete, or create/update something a person or another system will
@@ -40,40 +60,51 @@ export const QUERY_INTENTS_SET       = new Set(['get_tasks','get_emails','get_em
 //   - add_vip          internal preference, no external side effect
 //   - run_digest       just triggers the digest compute job, not a write itself
 export const CONFIRM_REQUIRED_INTENTS = new Set([
-  'add_task', 'update_task', 'delete_task',
+  'add_task',
+  'update_task',
+  'delete_task',
   'create_note',
-  'create_event', 'update_event', 'delete_event', 'block_focus_time',
+  'create_event',
+  'update_event',
+  'delete_event',
+  'block_focus_time',
   'send_email',
-  'create_issue', 'delete_issue', 'close_issue', 'reopen_issue', 'update_issue', 'comment_issue', 'close_pr',
+  'create_issue',
+  'delete_issue',
+  'close_issue',
+  'reopen_issue',
+  'update_issue',
+  'comment_issue',
+  'close_pr',
   'save_memory',
 ]);
 
 export const ACTION_STATUS = {
-  add_task:         'Adding task…',
-  update_task:      'Updating task…',
-  delete_task:      'Deleting task…',
-  get_tasks:        'Fetching tasks…',
-  create_note:      'Creating note…',
-  get_notes:        'Fetching notes…',
-  draft_email:      'Drafting email…',
-  send_email:       'Sending email…',
-  get_emails:       'Checking inbox…',
+  add_task: 'Adding task…',
+  update_task: 'Updating task…',
+  delete_task: 'Deleting task…',
+  get_tasks: 'Fetching tasks…',
+  create_note: 'Creating note…',
+  get_notes: 'Fetching notes…',
+  draft_email: 'Drafting email…',
+  send_email: 'Sending email…',
+  get_emails: 'Checking inbox…',
   get_emails_range: 'Fetching emails…',
-  archive_email:    'Archiving email…',
-  create_event:     'Creating calendar event…',
-  update_event:     'Updating event…',
-  delete_event:     'Deleting event…',
-  get_calendar:     'Checking calendar…',
-  scan_conflicts:   'Scanning for conflicts…',
+  archive_email: 'Archiving email…',
+  create_event: 'Creating calendar event…',
+  update_event: 'Updating event…',
+  delete_event: 'Deleting event…',
+  get_calendar: 'Checking calendar…',
+  scan_conflicts: 'Scanning for conflicts…',
   block_focus_time: 'Blocking focus time…',
-  get_prs:          'Fetching pull requests…',
-  get_issues:       'Fetching issues…',
-  create_issue:     'Creating issue…',
-  close_issue:      'Closing issue…',
-  run_digest:       'Running digest…',
-  draft_linkedin:   'Drafting LinkedIn post…',
-  get_trello:       'Fetching Trello board…',
-  general_chat:     'Thinking…',
+  get_prs: 'Fetching pull requests…',
+  get_issues: 'Fetching issues…',
+  create_issue: 'Creating issue…',
+  close_issue: 'Closing issue…',
+  run_digest: 'Running digest…',
+  draft_linkedin: 'Drafting LinkedIn post…',
+  get_trello: 'Fetching Trello board…',
+  general_chat: 'Thinking…',
 };
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -83,10 +114,10 @@ export const AGENT_SCHEMA = `{"actions":[{"intent":"add_task|update_task|delete_
 // ─── Date helpers ─────────────────────────────────────────────────────────────
 
 export function buildDateAnchors() {
-  const now  = new Date();
-  const iso  = d => d.toISOString().slice(0, 10);
-  const add  = n => new Date(now.getTime() + n * 86400000);
-  const prevWeekday = wday => {
+  const now = new Date();
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const add = (n) => new Date(now.getTime() + n * 86400000);
+  const prevWeekday = (wday) => {
     const d = new Date(now);
     d.setDate(d.getDate() - ((d.getDay() - wday + 7) % 7 || 7));
     return d;
@@ -147,10 +178,10 @@ export function resolveDate(raw, timezone = null, now = new Date()) {
   const direct = new Date(raw);
   if (!isNaN(direct)) return direct.toISOString();
 
-  const s     = String(raw).toLowerCase().trim();
+  const s = String(raw).toLowerCase().trim();
   const today = localDate(now, tz);
-  const at    = date => {
-    const t    = extractTime(s);
+  const at = (date) => {
+    const t = extractTime(s);
     const time = t ? `${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')}` : '09:00';
     return zonedInstant(date, time, tz).toISOString();
   };
@@ -159,7 +190,7 @@ export function resolveDate(raw, timezone = null, now = new Date()) {
     if (s.includes(kw)) return at(addDays(today, offset));
   }
 
-  const days = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+  const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   for (let i = 0; i < days.length; i += 1) {
     if (s.includes(days[i])) {
       const diff = (i - weekdayOf(today) + 7) % 7 || 7;
@@ -186,11 +217,13 @@ function extractTime(s) {
 function extractIssueBody(message, title) {
   const mdStart = message.search(/##\s+\w/);
   if (mdStart > 0) return message.slice(mdStart).trim();
-  return message
-    .replace(/^creates?\s+(?:a\s+)?(?:github\s+)?issue(?:\s+in\s+\S+)?[^:]*:\s*/i, '')
-    .replace(new RegExp(`^#?\\s*Issue\\s*\\d*\\s*:?\\s*${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`, 'i'), '')
-    .replace(/^\*\*Labels:\*\*[^\n]*\n?/im, '')
-    .trim() || message;
+  return (
+    message
+      .replace(/^creates?\s+(?:a\s+)?(?:github\s+)?issue(?:\s+in\s+\S+)?[^:]*:\s*/i, '')
+      .replace(new RegExp(`^#?\\s*Issue\\s*\\d*\\s*:?\\s*${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`, 'i'), '')
+      .replace(/^\*\*Labels:\*\*[^\n]*\n?/im, '')
+      .trim() || message
+  );
 }
 
 // ─── Pre-classifier ───────────────────────────────────────────────────────────
@@ -203,50 +236,44 @@ export const PRECLASSIFY_MAX_LENGTH = 300;
 export function preClassify(message) {
   const m = message.toLowerCase().trim();
   if (m.length > PRECLASSIFY_MAX_LENGTH) return null;
-  const acts = (...intents) => ({ actions: intents.map(intent => ({ intent, params: {} })), reply: '' });
+  const acts = (...intents) => ({ actions: intents.map((intent) => ({ intent, params: {} })), reply: '' });
 
-  const asksScheduleToday = /what.*(do i have|'?s on|s on).*(today|this week)/i.test(m)
-    || /show.*(my day|today'?s?|schedule)/i.test(m)
-    || /today.*(schedule|plan|agenda|on)/i.test(m)
-    || /what'?s? (up|happening) today/i.test(m)
-    || /what'?s? my (schedule|day|plan)/i.test(m);
+  const asksScheduleToday =
+    /what.*(do i have|'?s on|s on).*(today|this week)/i.test(m) ||
+    /show.*(my day|today'?s?|schedule)/i.test(m) ||
+    /today.*(schedule|plan|agenda|on)/i.test(m) ||
+    /what'?s? (up|happening) today/i.test(m) ||
+    /what'?s? my (schedule|day|plan)/i.test(m);
   if (asksScheduleToday) return acts('get_calendar', 'get_tasks');
 
-  const asksCalendar = /show.*(my )?(calendar|events?|meetings?)/i.test(m)
-    || /upcoming (events?|meetings?)/i.test(m)
-    || /what.*(meetings?|events?).*(today|this week|tomorrow)/i.test(m)
-    || /check.*(calendar|schedule)/i.test(m);
+  const asksCalendar =
+    /show.*(my )?(calendar|events?|meetings?)/i.test(m) ||
+    /upcoming (events?|meetings?)/i.test(m) ||
+    /what.*(meetings?|events?).*(today|this week|tomorrow)/i.test(m) ||
+    /check.*(calendar|schedule)/i.test(m);
   if (asksCalendar) return acts('get_calendar');
 
-  const asksTasks = /show.*(my )?(tasks?|todos?|to-dos?)/i.test(m)
-    || /what.*(tasks?|todos?).*have/i.test(m)
-    || /open tasks?/i.test(m)
-    || /list.*tasks?/i.test(m);
+  const asksTasks =
+    /show.*(my )?(tasks?|todos?|to-dos?)/i.test(m) || /what.*(tasks?|todos?).*have/i.test(m) || /open tasks?/i.test(m) || /list.*tasks?/i.test(m);
   if (asksTasks) return acts('get_tasks');
 
-  const asksEmails = /show.*(my )?(emails?|inbox)/i.test(m)
-    || /check.*(emails?|inbox)/i.test(m)
-    || /any.*(urgent|unread|new).*(emails?|messages?)/i.test(m)
-    || /what.*emails?/i.test(m);
+  const asksEmails =
+    /show.*(my )?(emails?|inbox)/i.test(m) ||
+    /check.*(emails?|inbox)/i.test(m) ||
+    /any.*(urgent|unread|new).*(emails?|messages?)/i.test(m) ||
+    /what.*emails?/i.test(m);
   if (asksEmails) return acts('get_emails');
 
-  const asksPRs = /show.*(my )?(open )?(prs?|pull requests?)/i.test(m)
-    || /open prs?/i.test(m)
-    || /any.*(prs?|pull requests?)/i.test(m);
+  const asksPRs = /show.*(my )?(open )?(prs?|pull requests?)/i.test(m) || /open prs?/i.test(m) || /any.*(prs?|pull requests?)/i.test(m);
   if (asksPRs) return acts('get_prs');
 
-  const asksIssues = /show.*(my |open )?(github )?issues?/i.test(m)
-    || /open issues?/i.test(m)
-    || /list.*issues?/i.test(m);
+  const asksIssues = /show.*(my |open )?(github )?issues?/i.test(m) || /open issues?/i.test(m) || /list.*issues?/i.test(m);
   if (asksIssues) return acts('get_issues');
 
-  const asksRunDigest = /run.*(digest|briefing)/i.test(m)
-    || /morning (digest|brief|summary)/i.test(m)
-    || /daily (digest|brief)/i.test(m);
+  const asksRunDigest = /run.*(digest|briefing)/i.test(m) || /morning (digest|brief|summary)/i.test(m) || /daily (digest|brief)/i.test(m);
   if (asksRunDigest) return acts('run_digest');
 
-  const asksGetDigest = /(get|show|latest|today'?s?).*(digest|briefing)/i.test(m)
-    || /what'?s? (the |my )?(digest|briefing)/i.test(m);
+  const asksGetDigest = /(get|show|latest|today'?s?).*(digest|briefing)/i.test(m) || /what'?s? (the |my )?(digest|briefing)/i.test(m);
   if (asksGetDigest) return acts('get_digest');
 
   return null;
@@ -264,7 +291,7 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     async add_task() {
       if (!params.title?.trim()) return { error: 'Could not extract a task title from your message — please try again with a clear title.' };
       if (todoist.isConfigured(creds)) return await todoist.createTask(params.title.trim(), 'today', creds);
-      if (notionReady(creds))          return await notion.createTask(params.title.trim(), 'Not started', creds);
+      if (notionReady(creds)) return await notion.createTask(params.title.trim(), 'Not started', creds);
       return { error: 'No task service configured. Add a Todoist or Notion key in Settings.' };
     },
 
@@ -277,16 +304,14 @@ export async function executeAction(intent, params, originalMessage = '', creds 
           : await notion.updateTaskStatus(params.taskId, params.status, creds);
       }
       const patches = {};
-      if (params.title)  patches.title  = params.title;
+      if (params.title) patches.title = params.title;
       if (params.status) patches.status = params.status;
-      return isTodoist
-        ? await todoist.updateTask(params.taskId, patches, creds)
-        : await notion.updateTask(params.taskId, patches, creds);
+      return isTodoist ? await todoist.updateTask(params.taskId, patches, creds) : await notion.updateTask(params.taskId, patches, creds);
     },
 
     async get_tasks() {
       const [nt, tt] = await Promise.all([
-        notionReady(creds)          ? notion.getTasks(creds)  : [],
+        notionReady(creds) ? notion.getTasks(creds) : [],
         todoist.isConfigured(creds) ? todoist.getTasks('today | overdue', creds) : [],
       ]);
       return { notion: nt, todoist: tt };
@@ -295,9 +320,7 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     async delete_task() {
       if (!params.taskId) return { error: 'taskId is required' };
       const isTodoist = /^\d+$/.test(params.taskId) || params.source === 'todoist';
-      return isTodoist
-        ? await todoist.deleteTask(params.taskId, creds)
-        : await notion.deleteTask(params.taskId, creds);
+      return isTodoist ? await todoist.deleteTask(params.taskId, creds) : await notion.deleteTask(params.taskId, creds);
     },
 
     async create_note() {
@@ -363,8 +386,8 @@ export async function executeAction(intent, params, originalMessage = '', creds 
       const target = params.title || params.taskId;
       if (!target) return { error: 'Provide the event name to update' };
       const patches = {};
-      if (params.body)     patches.title    = params.body;
-      if (params.date)     patches.date     = resolveDate(params.date, await getUserTimezone(userId)) ?? params.date;
+      if (params.body) patches.title = params.body;
+      if (params.date) patches.date = resolveDate(params.date, await getUserTimezone(userId)) ?? params.date;
       if (params.duration) patches.duration = Number(params.duration);
       return await calendar.updateEvent(userId, target, patches);
     },
@@ -389,31 +412,40 @@ export async function executeAction(intent, params, originalMessage = '', creds 
       if (!params.title) return { error: 'title is required' };
       const repos = github.getRepos(creds);
       if (!params.repo && repos.length > 1) {
-        return { error: `Which repo? Available: ${repos.map(r => r.split('/')[1]).join(', ')}` };
+        return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
       }
       let labels;
       if (Array.isArray(params.labels)) {
-        labels = params.labels.map(l => String(l).trim()).filter(Boolean);
+        labels = params.labels.map((l) => String(l).trim()).filter(Boolean);
       } else if (params.labels) {
-        labels = String(params.labels).split(',').map(l => l.trim()).filter(Boolean);
+        labels = String(params.labels)
+          .split(',')
+          .map((l) => l.trim())
+          .filter(Boolean);
       } else {
         labels = [];
       }
       const userContext = extractIssueBody(originalMessage, params.title);
-      const body = params.body ?? await llm.generate(
-        `Write a detailed GitHub issue body in markdown for the issue titled: "${params.title}"\n\nUser context: ${userContext}\n\n` +
-        `Structure it with these sections (use only the ones that apply):\n` +
-        `## Summary\n## Goals\n## Suggested approach\n## Tests\n## Considerations\n\n` +
-        `Use bullet points. Be specific and actionable. Do not repeat the title. Output only the markdown body.`,
-        '', 'content', apiKeys
-      ).catch(() => userContext);
+      const body =
+        params.body ??
+        (await llm
+          .generate(
+            `Write a detailed GitHub issue body in markdown for the issue titled: "${params.title}"\n\nUser context: ${userContext}\n\n` +
+              `Structure it with these sections (use only the ones that apply):\n` +
+              `## Summary\n## Goals\n## Suggested approach\n## Tests\n## Considerations\n\n` +
+              `Use bullet points. Be specific and actionable. Do not repeat the title. Output only the markdown body.`,
+            '',
+            'content',
+            apiKeys
+          )
+          .catch(() => userContext));
       return await github.createIssue(params.title, params.repo, body, labels, creds);
     },
 
     async get_issues() {
       const repos = github.getRepos(creds);
       if (!params.repo && repos.length > 1) {
-        return { error: `Which repo? Available: ${repos.map(r => r.split('/')[1]).join(', ')}` };
+        return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
       }
       return { issues: await github.getIssues(params.repo, 'open', creds), repo: params.repo };
     },
@@ -421,19 +453,20 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     async delete_issue() {
       if (!params.taskId) return { error: 'Issue number is required' };
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${repos.map(r => r.split('/')[1]).join(', ')}` };
+      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
       return await github.deleteIssue(params.taskId, params.repo, creds);
     },
 
     async close_issue() {
       if (!params.taskId) return { error: 'Issue number (taskId) is required' };
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${repos.map(r => r.split('/')[1]).join(', ')}` };
+      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
       try {
         return await github.closeIssue(params.taskId, params.repo, creds);
       } catch (err) {
+        if (err.code === REPO_NOT_RESOLVED) throw err;
         const open = await github.getIssues(params.repo, 'open', creds).catch(() => []);
-        const list = open.length ? open.map(i => `#${i.id} ${i.title}`).join(', ') : 'none';
+        const list = open.length ? open.map((i) => `#${i.id} ${i.title}`).join(', ') : 'none';
         return { error: `Issue #${params.taskId} not found. Open issues: ${list}` };
       }
     },
@@ -441,33 +474,38 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     async reopen_issue() {
       if (!params.taskId) return { error: 'Issue number (taskId) is required' };
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${repos.map(r => r.split('/')[1]).join(', ')}` };
+      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
       return await github.reopenIssue(params.taskId, params.repo, creds);
     },
 
     async update_issue() {
       if (!params.taskId) return { error: 'Issue number (taskId) is required' };
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${repos.map(r => r.split('/')[1]).join(', ')}` };
+      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
       const patches = {};
-      if (params.title)  patches.title  = params.title;
-      if (params.body)   patches.body   = params.body;
-      if (params.labels) patches.labels = Array.isArray(params.labels) ? params.labels : String(params.labels).split(',').map(l => l.trim());
-      if (params.status) patches.state  = params.status === 'closed' ? 'closed' : 'open';
+      if (params.title) patches.title = params.title;
+      if (params.body) patches.body = params.body;
+      if (params.labels)
+        patches.labels = Array.isArray(params.labels)
+          ? params.labels
+          : String(params.labels)
+              .split(',')
+              .map((l) => l.trim());
+      if (params.status) patches.state = params.status === 'closed' ? 'closed' : 'open';
       return await github.updateIssue(params.taskId, params.repo, patches, creds);
     },
 
     async comment_issue() {
       if (!params.taskId || !params.body) return { error: 'Issue number and comment body are required' };
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${repos.map(r => r.split('/')[1]).join(', ')}` };
+      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
       return await github.commentOnIssue(params.taskId, params.body, params.repo, creds);
     },
 
     async close_pr() {
       if (!params.taskId) return { error: 'PR number (taskId) is required' };
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${repos.map(r => r.split('/')[1]).join(', ')}` };
+      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
       return await github.closePR(params.taskId, params.repo, creds);
     },
 
@@ -476,7 +514,7 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     },
 
     async run_digest() {
-      runDigest(userId).catch(error => logger.error('lib/actions:478', error));
+      runDigest(userId).catch((error) => logger.error('lib/actions:478', error));
       return { triggered: true, message: 'Digest is running in the background.' };
     },
 

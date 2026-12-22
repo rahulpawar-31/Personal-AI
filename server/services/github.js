@@ -35,15 +35,30 @@ export function isConfigured(creds = {}) {
   return Boolean(t && t !== 'your_github_personal_access_token' && getRepos(creds).length > 0);
 }
 
-// A name that matches nothing must stop the call. Falling back to the first
-// repository would delete or close something in a repository nobody named.
+// Thrown before anything is sent to GitHub, so a write that fails this way is
+// known not to have happened.
+export const REPO_NOT_RESOLVED = 'GITHUB_REPO_NOT_RESOLVED';
+const repoError = (message) => Object.assign(new Error(message), { code: REPO_NOT_RESOLVED });
+const shortName = (repo) => repo.split('/')[1]?.toLowerCase();
+
+// The names to offer when asking which repository: the short name, or the full
+// one where two repositories share it.
+export function repoChoices(repos) {
+  return repos.map((repo) => (repos.filter((r) => shortName(r) === shortName(repo)).length > 1 ? repo : repo.split('/')[1]));
+}
+
+// A name that matches nothing, or more than one repository, must stop the call.
+// Picking one would delete or close something in a repository nobody named.
 function resolveRepo(hint, creds = {}) {
   const repos = getRepos(creds);
   if (!hint || !repos.length) return repos[0];
   const lower = String(hint).toLowerCase();
-  const match = repos.find((r) => r.toLowerCase() === lower) ?? repos.find((r) => r.split('/')[1]?.toLowerCase() === lower);
-  if (!match) throw new Error(`"${hint}" is not one of your configured repositories (${repos.join(', ')}).`);
-  return match;
+  const full = repos.find((r) => r.toLowerCase() === lower);
+  if (full) return full;
+  const matches = repos.filter((r) => shortName(r) === lower);
+  if (matches.length === 1) return matches[0];
+  if (matches.length) throw repoError(`"${hint}" matches more than one repository (${matches.join(', ')}). Use the full owner/name.`);
+  throw repoError(`"${hint}" is not one of your configured repositories (${repos.join(', ')}).`);
 }
 
 // Run a per-repo fetcher across every configured repo and flatten the results.
@@ -548,6 +563,7 @@ export async function getBranches(repoHint, creds = {}, options = {}) {
 export default {
   isConfigured,
   getRepos,
+  repoChoices,
   forEachRepo,
   getOpenPRs,
   getReviewRequests,

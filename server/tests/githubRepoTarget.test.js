@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import github from '../services/github.js';
+import { executeAction } from '../lib/actions.js';
 
 const creds = { GITHUB_TOKEN: 'synthetic-token', GITHUB_REPOS: 'me/prod-app,me/side-app' };
 
@@ -40,4 +41,24 @@ test('a short name, a full name and no name still pick the right repository', as
     urls.map((u) => u.match(/repos\/([^/]+\/[^/]+)/)[1]),
     ['me/side-app', 'me/side-app', 'me/prod-app']
   );
+});
+
+const shared = { GITHUB_TOKEN: 'synthetic-token', GITHUB_REPOS: 'acme/app,me/app,me/tool' };
+
+test('a short name two repositories share is refused without calling GitHub', async (t) => {
+  const urls = recordFetch(t);
+  await assert.rejects(github.deleteIssue(7, 'app', shared), /"app" matches more than one repository \(acme\/app, me\/app\)/);
+  assert.deepEqual(urls, []);
+  await github.closeIssue(7, 'me/app', shared);
+  assert.match(urls[0], /repos\/me\/app\//);
+});
+
+test('the repositories offered use full names only where short names clash', () => {
+  assert.deepEqual(github.repoChoices(github.getRepos(shared)), ['acme/app', 'me/app', 'tool']);
+});
+
+test('closing an issue in an unknown repository reports that, not a missing issue', async (t) => {
+  const urls = recordFetch(t);
+  await assert.rejects(executeAction('close_issue', { taskId: 7, repo: 'sandbox' }, '', creds), /not one of your configured repositories/);
+  assert.deepEqual(urls, []);
 });
