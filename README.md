@@ -17,7 +17,7 @@ Personal AI Command Center — an autonomous agent that manages Gmail, Google Ca
 | Layer       | Technology                                 |
 | ----------- | ------------------------------------------ |
 | Frontend    | React 19 + Vite 6                          |
-| Backend     | Node.js 20+ + Express 5 (ES modules)       |
+| Backend     | Node.js 22+ + Express 5 (ES modules)       |
 | AI          | Gemini 2.5 Flash (free) + Groq (free)      |
 | Agent       | LangChain + LangGraph (tool-calling agent) |
 | Tracing     | LangSmith (optional, off by default)       |
