@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { once } from 'node:events';
 import { createActionsRouter } from '../routes/actions.js';
+import { stoppedResult } from '../lib/notStarted.js';
 import { createAuthGuards } from '../middleware/auth.js';
 import { signToken } from '../services/users.js';
 import { createInMemoryPendingActionStore } from '../services/stores/pendingActionStore.js';
@@ -207,7 +208,7 @@ test('a late receipt preserves a prior user check as evidence and records actual
 test('an unresolved repository is recorded as a failure with its reason, not as unknown', async (t) => {
   const f = await fixture(t, {
     executeAction: async () => {
-      throw Object.assign(new Error('"sandbox" is not one of your configured repositories'), { code: 'GITHUB_REPO_NOT_RESOLVED' });
+      throw Object.assign(new Error('"sandbox" is not one of your configured repositories'), { notStarted: true });
     },
   });
   const row = await f.store.createPendingAction(7, 'add_task', { title: 'Wrong repository' });
@@ -215,4 +216,18 @@ test('an unresolved repository is recorded as a failure with its reason, not as 
   assert.equal(response.status, 200);
   assert.match((await response.json()).error, /sandbox/);
   assert.equal((await f.store.getPendingAction(7, row.id)).status, 'error');
+});
+
+test('an action that stopped before doing anything keeps its reason; any other returned error stays unknown', async (t) => {
+  for (const [result, status, code] of [
+    [stoppedResult('Which repo? Available: a, b'), 'error', 200],
+    [{ error: 'provider said no' }, 'unknown', 202],
+  ]) {
+    const f = await fixture(t, { executeAction: async () => result });
+    const row = await f.store.createPendingAction(7, 'add_task', { title: 'Returned error' });
+    const response = await f.request(7, 'POST', `/api/actions/${row.id}/approve`, {});
+    assert.equal(response.status, code);
+    assert.equal((await f.store.getPendingAction(7, row.id)).status, status);
+    assert.equal(/Which repo/.test(await response.text()), status === 'error');
+  }
 });

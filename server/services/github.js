@@ -1,4 +1,5 @@
 import { logger } from '../lib/secureLogger.js';
+import { stoppedError } from '../lib/notStarted.js';
 // server/services/github.js
 // GitHub REST API — supports multiple repos via GITHUB_REPOS=owner/repo1,owner/repo2
 // Falls back to GITHUB_OWNER + GITHUB_REPO for single-repo setups.
@@ -35,10 +36,6 @@ export function isConfigured(creds = {}) {
   return Boolean(t && t !== 'your_github_personal_access_token' && getRepos(creds).length > 0);
 }
 
-// Thrown before anything is sent to GitHub, so a write that fails this way is
-// known not to have happened.
-export const REPO_NOT_RESOLVED = 'GITHUB_REPO_NOT_RESOLVED';
-const repoError = (message) => Object.assign(new Error(message), { code: REPO_NOT_RESOLVED });
 const shortName = (repo) => repo.split('/')[1]?.toLowerCase();
 
 // The names to offer when asking which repository: the short name, or the full
@@ -57,8 +54,8 @@ function resolveRepo(hint, creds = {}) {
   if (full) return full;
   const matches = repos.filter((r) => shortName(r) === lower);
   if (matches.length === 1) return matches[0];
-  if (matches.length) throw repoError(`"${hint}" matches more than one repository (${matches.join(', ')}). Use the full owner/name.`);
-  throw repoError(`"${hint}" is not one of your configured repositories (${repos.join(', ')}).`);
+  if (matches.length) throw stoppedError(`"${hint}" matches more than one repository (${matches.join(', ')}). Use the full owner/name.`);
+  throw stoppedError(`"${hint}" is not one of your configured repositories (${repos.join(', ')}).`);
 }
 
 // Run a per-repo fetcher across every configured repo and flatten the results.
@@ -254,7 +251,7 @@ export async function getIssues(repoHint, state = 'open', creds = {}, options = 
 
 export async function createIssue(title, repoHint, body = '', labels = [], creds = {}) {
   const repo = resolveRepo(repoHint, creds);
-  if (!repo) throw new Error('GitHub not configured');
+  if (!repo) throw stoppedError('GitHub not configured');
   const data = await ghPost(
     `/repos/${repo}/issues`,
     {
@@ -307,15 +304,15 @@ export async function generateChangelog(since, repoHint, creds = {}, options = {
 
 export async function deleteIssue(issueNumber, repoHint, creds = {}) {
   const repo = resolveRepo(repoHint, creds);
-  if (!repo) throw new Error('repo is required');
+  if (!repo) throw stoppedError('repo is required');
 
   const res = await fetch(`${BASE}/repos/${repo}/issues/${issueNumber}`, { headers: ghHeaders(creds) });
   if (res.status === 404 || res.status === 410) {
     const open = await getIssues(repoHint, 'open', creds);
     const list = open.length ? open.map((i) => `#${i.id} ${i.title}`).join(' | ') : 'none';
-    throw new Error(`Issue #${issueNumber} not found in ${repo}. Open issues: ${list}`);
+    throw stoppedError(`Issue #${issueNumber} not found in ${repo}. Open issues: ${list}`);
   }
-  if (!res.ok) throw new Error(`GitHub ${res.status} fetching issue #${issueNumber}`);
+  if (!res.ok) throw stoppedError(`GitHub ${res.status} fetching issue #${issueNumber}`);
   const issue = await res.json();
   const nodeId = issue.node_id;
 
@@ -326,21 +323,21 @@ export async function deleteIssue(issueNumber, repoHint, creds = {}) {
 
 export async function closeIssue(issueNumber, repoHint, creds = {}) {
   const repo = resolveRepo(repoHint, creds);
-  if (!repo) throw new Error('repo is required');
+  if (!repo) throw stoppedError('repo is required');
   const data = await ghPatch(`/repos/${repo}/issues/${issueNumber}`, { state: 'closed' }, creds);
   return { id: data.number, title: data.title, state: data.state, url: data.html_url, repo };
 }
 
 export async function reopenIssue(issueNumber, repoHint, creds = {}) {
   const repo = resolveRepo(repoHint, creds);
-  if (!repo) throw new Error('repo is required');
+  if (!repo) throw stoppedError('repo is required');
   const data = await ghPatch(`/repos/${repo}/issues/${issueNumber}`, { state: 'open' }, creds);
   return { id: data.number, title: data.title, state: data.state, url: data.html_url, repo };
 }
 
 export async function updateIssue(issueNumber, repoHint, patches = {}, creds = {}) {
   const repo = resolveRepo(repoHint, creds);
-  if (!repo) throw new Error('repo is required');
+  if (!repo) throw stoppedError('repo is required');
   const body = {};
   if (patches.title !== undefined) body.title = patches.title;
   if (patches.body !== undefined) body.body = patches.body;
@@ -352,7 +349,7 @@ export async function updateIssue(issueNumber, repoHint, patches = {}, creds = {
 
 export async function commentOnIssue(issueNumber, body, repoHint, creds = {}) {
   const repo = resolveRepo(repoHint, creds);
-  if (!repo) throw new Error('repo is required');
+  if (!repo) throw stoppedError('repo is required');
   const data = await ghPost(`/repos/${repo}/issues/${issueNumber}/comments`, { body }, creds);
   return { id: data.id, url: data.html_url };
 }
@@ -361,7 +358,7 @@ export async function commentOnIssue(issueNumber, body, repoHint, creds = {}) {
 
 export async function closePR(prNumber, repoHint, creds = {}) {
   const repo = resolveRepo(repoHint, creds);
-  if (!repo) throw new Error('repo is required');
+  if (!repo) throw stoppedError('repo is required');
   const data = await ghPatch(`/repos/${repo}/pulls/${prNumber}`, { state: 'closed' }, creds);
   return { id: data.number, title: data.title, state: data.state, url: data.html_url, repo };
 }

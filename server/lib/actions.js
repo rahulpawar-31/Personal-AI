@@ -3,7 +3,8 @@ import llm from '../services/llm.js';
 import notion from '../services/notion.js';
 import gmail from '../services/gmail.js';
 import calendar from '../services/calendar.js';
-import github, { REPO_NOT_RESOLVED } from '../services/github.js';
+import github from '../services/github.js';
+import { stoppedResult } from './notStarted.js';
 import trello from '../services/trello.js';
 import content from '../services/content.js';
 import todoist from '../services/todoist.js';
@@ -289,14 +290,14 @@ export async function executeAction(intent, params, originalMessage = '', creds 
   // a lookup. Each handler's body is unchanged from its former case block.
   const handlers = {
     async add_task() {
-      if (!params.title?.trim()) return { error: 'Could not extract a task title from your message — please try again with a clear title.' };
+      if (!params.title?.trim()) return stoppedResult('Could not extract a task title from your message — please try again with a clear title.');
       if (todoist.isConfigured(creds)) return await todoist.createTask(params.title.trim(), 'today', creds);
       if (notionReady(creds)) return await notion.createTask(params.title.trim(), 'Not started', creds);
-      return { error: 'No task service configured. Add a Todoist or Notion key in Settings.' };
+      return stoppedResult('No task service configured. Add a Todoist or Notion key in Settings.');
     },
 
     async update_task() {
-      if (!params.taskId) return { error: 'taskId is required' };
+      if (!params.taskId) return stoppedResult('taskId is required');
       const isTodoist = /^\d+$/.test(params.taskId) || params.source === 'todoist';
       if (params.status && !params.title) {
         return isTodoist
@@ -318,14 +319,14 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     },
 
     async delete_task() {
-      if (!params.taskId) return { error: 'taskId is required' };
+      if (!params.taskId) return stoppedResult('taskId is required');
       const isTodoist = /^\d+$/.test(params.taskId) || params.source === 'todoist';
       return isTodoist ? await todoist.deleteTask(params.taskId, creds) : await notion.deleteTask(params.taskId, creds);
     },
 
     async create_note() {
       if (!params.title) return null;
-      if (!notionReady(creds)) return { error: 'Notion is not configured' };
+      if (!notionReady(creds)) return stoppedResult('Notion is not configured');
       return await notion.createNote(params.title, params.body ?? '', creds);
     },
 
@@ -339,7 +340,7 @@ export async function executeAction(intent, params, originalMessage = '', creds 
 
     async get_emails_range() {
       const { startDate, endDate } = params;
-      if (!startDate) return { error: 'startDate is required' };
+      if (!startDate) return stoppedResult('startDate is required');
       const emails = await gmail.getEmailsByDateRange(userId, startDate, endDate ?? new Date().toISOString().slice(0, 10));
       return { emails, count: emails.length, range: { startDate, endDate } };
     },
@@ -363,28 +364,28 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     },
 
     async create_event() {
-      if (!params.title) return { error: 'title is required' };
+      if (!params.title) return stoppedResult('title is required');
       if (params.recurring && params.days?.length && params.time) {
         return await calendar.createRecurringEvent(userId, params.title, params.days, params.time, params.duration ?? 60);
       }
       if (params.date) {
         const resolved = resolveDate(params.date, await getUserTimezone(userId));
-        if (!resolved) return { error: `Could not parse date "${params.date}". Use format: YYYY-MM-DDTHH:MM` };
+        if (!resolved) return stoppedResult(`Could not parse date "${params.date}". Use format: YYYY-MM-DDTHH:MM`);
         logger.info('lib/actions:349', `[create_event] title="${params.title}" raw="${params.date}" resolved="${resolved}"`);
         return await calendar.createEvent(userId, params.title, resolved, params.duration ?? 60);
       }
-      return { error: 'Provide a date for a single event, or days + time for a recurring event.' };
+      return stoppedResult('Provide a date for a single event, or days + time for a recurring event.');
     },
 
     async delete_event() {
       const target = params.title || params.taskId;
-      if (!target) return { error: 'Provide the event name to delete' };
+      if (!target) return stoppedResult('Provide the event name to delete');
       return await calendar.deleteEvent(userId, target);
     },
 
     async update_event() {
       const target = params.title || params.taskId;
-      if (!target) return { error: 'Provide the event name to update' };
+      if (!target) return stoppedResult('Provide the event name to update');
       const patches = {};
       if (params.body) patches.title = params.body;
       if (params.date) patches.date = resolveDate(params.date, await getUserTimezone(userId)) ?? params.date;
@@ -409,10 +410,10 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     },
 
     async create_issue() {
-      if (!params.title) return { error: 'title is required' };
+      if (!params.title) return stoppedResult('title is required');
       const repos = github.getRepos(creds);
       if (!params.repo && repos.length > 1) {
-        return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
+        return stoppedResult(`Which repo? Available: ${github.repoChoices(repos).join(', ')}`);
       }
       let labels;
       if (Array.isArray(params.labels)) {
@@ -445,26 +446,26 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     async get_issues() {
       const repos = github.getRepos(creds);
       if (!params.repo && repos.length > 1) {
-        return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
+        return stoppedResult(`Which repo? Available: ${github.repoChoices(repos).join(', ')}`);
       }
       return { issues: await github.getIssues(params.repo, 'open', creds), repo: params.repo };
     },
 
     async delete_issue() {
-      if (!params.taskId) return { error: 'Issue number is required' };
+      if (!params.taskId) return stoppedResult('Issue number is required');
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
+      if (!params.repo && repos.length > 1) return stoppedResult(`Which repo? Available: ${github.repoChoices(repos).join(', ')}`);
       return await github.deleteIssue(params.taskId, params.repo, creds);
     },
 
     async close_issue() {
-      if (!params.taskId) return { error: 'Issue number (taskId) is required' };
+      if (!params.taskId) return stoppedResult('Issue number (taskId) is required');
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
+      if (!params.repo && repos.length > 1) return stoppedResult(`Which repo? Available: ${github.repoChoices(repos).join(', ')}`);
       try {
         return await github.closeIssue(params.taskId, params.repo, creds);
       } catch (err) {
-        if (err.code === REPO_NOT_RESOLVED) throw err;
+        if (err.notStarted) throw err;
         const open = await github.getIssues(params.repo, 'open', creds).catch(() => []);
         const list = open.length ? open.map((i) => `#${i.id} ${i.title}`).join(', ') : 'none';
         return { error: `Issue #${params.taskId} not found. Open issues: ${list}` };
@@ -472,16 +473,16 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     },
 
     async reopen_issue() {
-      if (!params.taskId) return { error: 'Issue number (taskId) is required' };
+      if (!params.taskId) return stoppedResult('Issue number (taskId) is required');
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
+      if (!params.repo && repos.length > 1) return stoppedResult(`Which repo? Available: ${github.repoChoices(repos).join(', ')}`);
       return await github.reopenIssue(params.taskId, params.repo, creds);
     },
 
     async update_issue() {
-      if (!params.taskId) return { error: 'Issue number (taskId) is required' };
+      if (!params.taskId) return stoppedResult('Issue number (taskId) is required');
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
+      if (!params.repo && repos.length > 1) return stoppedResult(`Which repo? Available: ${github.repoChoices(repos).join(', ')}`);
       const patches = {};
       if (params.title) patches.title = params.title;
       if (params.body) patches.body = params.body;
@@ -496,16 +497,16 @@ export async function executeAction(intent, params, originalMessage = '', creds 
     },
 
     async comment_issue() {
-      if (!params.taskId || !params.body) return { error: 'Issue number and comment body are required' };
+      if (!params.taskId || !params.body) return stoppedResult('Issue number and comment body are required');
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
+      if (!params.repo && repos.length > 1) return stoppedResult(`Which repo? Available: ${github.repoChoices(repos).join(', ')}`);
       return await github.commentOnIssue(params.taskId, params.body, params.repo, creds);
     },
 
     async close_pr() {
-      if (!params.taskId) return { error: 'PR number (taskId) is required' };
+      if (!params.taskId) return stoppedResult('PR number (taskId) is required');
       const repos = github.getRepos(creds);
-      if (!params.repo && repos.length > 1) return { error: `Which repo? Available: ${github.repoChoices(repos).join(', ')}` };
+      if (!params.repo && repos.length > 1) return stoppedResult(`Which repo? Available: ${github.repoChoices(repos).join(', ')}`);
       return await github.closePR(params.taskId, params.repo, creds);
     },
 
