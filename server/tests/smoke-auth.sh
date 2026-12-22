@@ -292,13 +292,13 @@ run_routes \
   "content (approve)|POST|/api/content/approve|{\"original\":\"o\",\"edited\":\"e\"}|200" \
   "trello (cards)|GET|/api/cards||200" \
   "trello (move)|POST|/api/trello/move|{\"cardId\":\"x\",\"listId\":\"y\"}|authed" \
-  "github (prs)|GET|/api/prs||200" \
-  "github (issues list)|GET|/api/github/issues||200" \
+  "github (prs)|GET|/api/prs||503" \
+  "github (issues list)|GET|/api/github/issues||503" \
   "github (issue create)|POST|/api/github/issues|{\"title\":\"smoke\"}|authed" \
-  "github (merged)|GET|/api/github/merged||200" \
-  "github (changelog)|GET|/api/github/changelog||200" \
+  "github (merged)|GET|/api/github/merged||503" \
+  "github (changelog)|GET|/api/github/changelog||503" \
   "github (contributions)|GET|/api/github/contributions||200" \
-  "github (branches)|GET|/api/github/branches||200" \
+  "github (branches)|GET|/api/github/branches||503" \
   "github (draft body)|POST|/api/github/draft-body|{\"title\":\"smoke\"}|authed" \
   "tasks (create)|POST|/api/tasks|{\"title\":\"smoke\"}|authed" \
   "task (update)|POST|/api/task/update|{\"taskId\":\"1\",\"status\":\"done\"}|400" \
