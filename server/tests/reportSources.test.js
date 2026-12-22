@@ -4,7 +4,7 @@ import { readReportSource, reportCoverage, reportCaveat } from '../lib/reportSou
 
 process.env.JWT_SECRET = 'report-sources-synthetic-test-secret-32-chars';
 const { buildDigest, getLatestDigest } = await import('../lib/digest.js');
-const { buildWrapup, formatWrapupSlack, withoutOpenTask, getLatestWrapup, wrapupViewer, refreshWrapup } = await import('../lib/wrapup.js');
+const { buildWrapup, formatWrapupSlack, withoutOpenTask, getLatestWrapup, wrapupViewer, refreshWrapup, runWrapup } = await import('../lib/wrapup.js');
 const github = (await import('../services/github.js')).default;
 const trello = (await import('../services/trello.js')).default;
 
@@ -316,20 +316,26 @@ test('a wrap-up with nothing newly connected is served as saved', async () => {
 });
 
 test("refreshing rebuilds the day on screen without sending it, and never replaces another day's wrap-up", async () => {
-  const calls = [];
-  const deps = {
+  const built = [];
+  const saved = [];
+  const sent = [];
+  const run = {
     timezone: async () => 'Asia/Kolkata',
-    run: async (...args) => {
-      calls.push(args);
+    build: async (userId, { now }) => {
+      built.push(now);
       return { date: '2026-12-04' };
     },
+    save: async (...args) => saved.push(args),
+    creds: async () => ({}),
+    send: async (...args) => sent.push(args),
   };
   const now = new Date('2026-12-03T20:00:00Z'); // already 4 December in the user's zone
-  assert.deepEqual(await refreshWrapup(1, '2026-12-04', { now, deps }), { date: '2026-12-04', refreshable: true });
-  assert.deepEqual(calls, [[1, { now, mustSave: true }]]); // no sendToSlack
-  assert.equal(await refreshWrapup(1, '2026-12-03', { now, deps }), null);
-  assert.equal(await refreshWrapup(1, 42, { now, deps }), null);
-  assert.equal(calls.length, 1);
-  await refreshWrapup(1, undefined, { now, deps }); // callers that name no day still rebuild today's
-  assert.equal(calls.length, 2);
+  const deps = { timezone: run.timezone, clock: () => now, run: (id, options) => runWrapup(id, { ...options, deps: run }) };
+  assert.deepEqual(await refreshWrapup(1, '2026-12-04', { deps }), { date: '2026-12-04', refreshable: true });
+  assert.equal(await refreshWrapup(1, '2026-12-03', { deps }), null);
+  assert.equal(await refreshWrapup(1, 42, { deps }), null);
+  assert.equal(saved.length, 1);
+  await refreshWrapup(1, undefined, { deps }); // callers that name no day still rebuild today's
+  assert.deepEqual(built, [now, now]);
+  assert.deepEqual(sent, []);
 });

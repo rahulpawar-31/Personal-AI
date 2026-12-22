@@ -272,6 +272,7 @@ export async function buildWrapup(userId, { now = new Date(), deps = defaultGath
 }
 
 const defaultRunDeps = {
+  timezone: getUserTimezone,
   build: buildWrapup,
   save: dbSaveWrapup,
   creds: (userId) => (userId == null ? {} : getUserCreds(userId, { throwOnError: true })),
@@ -312,13 +313,18 @@ async function withinLimit(promise, ms) {
 // Builds a user's wrap-up and saves it as their latest. It goes to Slack only
 // when asked (the scheduled one does for users who chose Slack). With `mustSave`
 // a failed save fails the run, so the app never shows a report that the next
-// reload would swap back for the old one.
+// reload would swap back for the old one. With `onlyDate` the run is for that day
+// alone: if the user's date is different once their turn comes, nothing is built
+// and the result is null.
 export async function runWrapup(
   userId,
-  { sendToSlack = false, mustSave = false, now = new Date(), buildLimitMs = BUILD_LIMIT_MS, deps = defaultRunDeps } = {}
+  { sendToSlack = false, mustSave = false, onlyDate, now, clock = () => new Date(), buildLimitMs = BUILD_LIMIT_MS, deps = defaultRunDeps } = {}
 ) {
   const wrapup = await inWrapupTurn(userId, async () => {
-    const built = await withinLimit(deps.build(userId, { now }), buildLimitMs);
+    // Read and checked here, not before queueing: the wait can cross the user's midnight.
+    const at = now ?? clock();
+    if (onlyDate !== undefined && onlyDate !== localDate(at, await deps.timezone(userId))) return null;
+    const built = await withinLimit(deps.build(userId, { now: at }), buildLimitMs);
     try {
       await deps.save(userId, built);
     } catch (err) {
@@ -328,6 +334,7 @@ export async function runWrapup(
     }
     return built;
   });
+  if (!wrapup) return null;
   // A day with nothing done and nothing open stays in the app: a DM saying so
   // every weekend and holiday is noise. The send is outside the user's turn, so a
   // slow Slack does not hold up the app.
@@ -335,15 +342,17 @@ export async function runWrapup(
   return wrapup;
 }
 
-const defaultRefreshDeps = { timezone: getUserTimezone, run: runWrapup };
+const defaultRefreshDeps = { timezone: getUserTimezone, run: runWrapup, clock: () => new Date() };
 
 // Rebuilds today's wrap-up for the app (never to Slack). A caller that names the
 // day it is showing gets null when that is not today in the user's timezone, so
 // refreshing an earlier wrap-up cannot replace it with today's.
-export async function refreshWrapup(userId, shownDate, { now = new Date(), deps = defaultRefreshDeps } = {}) {
-  if (shownDate !== undefined && shownDate !== localDate(now, await deps.timezone(userId))) return null;
-  const wrapup = await deps.run(userId, { now, mustSave: true });
-  return { ...wrapup, refreshable: true };
+export async function refreshWrapup(userId, shownDate, { deps = defaultRefreshDeps } = {}) {
+  // The time is read when the user's turn comes (see runWrapup's onlyDate).
+  const wrapup = await deps.run(userId, { mustSave: true, onlyDate: shownDate, clock: deps.clock });
+  if (!wrapup) return null;
+  // The build itself can cross midnight, so this is worked out after it.
+  return { ...wrapup, refreshable: wrapup.date === localDate(deps.clock(), await deps.timezone(userId)) };
 }
 
 const defaultLatestDeps = {

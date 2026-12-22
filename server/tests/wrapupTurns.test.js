@@ -7,6 +7,7 @@ const { runWrapup, refreshWrapup, wrapupViewer, inWrapupTurn, composeWrapup } = 
 
 const wrapup = composeWrapup({ date: '2026-12-04', done: [{ id: 1, source: 'todoist', title: 'x' }] });
 const runDeps = (overrides = {}) => ({
+  timezone: async () => 'UTC',
   build: async () => wrapup,
   save: async () => {},
   creds: async () => ({}),
@@ -28,7 +29,7 @@ test('a refresh whose save fails is an error, not a new report the next reload w
       throw new Error('db down');
     },
   });
-  const refresh = { timezone: async () => 'UTC', run: (id, options) => runWrapup(id, { ...options, deps }) };
+  const refresh = { timezone: async () => 'UTC', clock: () => new Date(), run: (id, options) => runWrapup(id, { ...options, deps }) };
   await assert.rejects(refreshWrapup(1, undefined, { deps: refresh }), /db down/);
 });
 
@@ -93,4 +94,42 @@ test("whether a wrap-up can be refreshed follows the user's saved timezone", asy
   assert.equal((await viewIn('Asia/Kolkata')).refreshable, true); // already 4 December there
   assert.equal((await viewIn('UTC')).refreshable, false);
   assert.equal('refreshable' in wrapup, false, 'the saved wrap-up is not changed');
+});
+
+// A refresh of 4 December's wrap-up, with a clock the test moves past midnight.
+const refreshOfThe4th = (userId, overrides) => {
+  const clock = { time: '2026-12-04T23:59:00Z' };
+  const deps = runDeps(overrides(clock));
+  const refresh = {
+    timezone: deps.timezone,
+    clock: () => new Date(clock.time),
+    run: (id, options) => runWrapup(id, { ...options, deps }),
+  };
+  return { clock, result: refreshWrapup(userId, '2026-12-04', { deps: refresh }) };
+};
+
+test('a refresh that waits past midnight for its turn builds and saves nothing', async () => {
+  const waiting = gate();
+  const earlier = inWrapupTurn(7, () => waiting.wait);
+  const touched = [];
+  const { clock, result } = refreshOfThe4th(7, () => ({
+    build: async () => touched.push('built'),
+    save: async () => touched.push('saved'),
+  }));
+  await settle();
+  clock.time = '2026-12-05T00:01:00Z';
+  waiting.open();
+  await earlier;
+  assert.equal(await result, null);
+  assert.deepEqual(touched, []);
+});
+
+test('a refresh whose build ends after midnight returns a wrap-up that cannot be refreshed again', async () => {
+  const { result } = refreshOfThe4th(8, (clock) => ({
+    build: async () => {
+      clock.time = '2026-12-05T00:01:00Z';
+      return wrapup;
+    },
+  }));
+  assert.equal((await result).refreshable, false);
 });
